@@ -1,0 +1,50 @@
+{
+  "info": {
+    "name": "Twiggy Genie commerce",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Local commerce and auth smoke checks. The fresh bearer lives in run-local variables."
+  },
+  "variable": [{ "key": "baseUrl", "value": "http://127.0.0.1:3000" }],
+  "item": [
+    {
+      "name": "Mint an isolated evaluator",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"city\":\"Bengaluru\",\"diet\":\"veg\",\"allergens\":[\"peanut\"],\"budget\":500}" },
+        "url": "{{baseUrl}}/api/eval/token"
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Fresh bearer issued', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().token).to.be.a('string'); });",
+        "pm.variables.set('bearer', pm.response.json().token);"
+      ] } }]
+    },
+    {
+      "name": "Fresh cart is empty",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{bearer}}" }],
+        "url": "{{baseUrl}}/api/cart"
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('User starts with an empty ₹500 cart', () => { pm.response.to.have.status(200); const cart = pm.response.json(); pm.expect(cart.items).to.have.lengthOf(0); pm.expect(cart.budget).to.equal(500); });"
+      ] } }]
+    },
+    {
+      "name": "Reject a fabricated confirmation",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearer}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"confirmation_id\":\"invalid-fixture\"}" },
+        "url": "{{baseUrl}}/api/orders"
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('No order is placed', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().code).to.equal('INVALID_CONFIRMATION'); });",
+        "pm.variables.unset('bearer');"
+      ] } }]
+    }
+  ]
+}

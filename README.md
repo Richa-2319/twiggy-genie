@@ -1,0 +1,97 @@
+# Twiggy Genie
+
+Twiggy Genie is a food-ordering demo for India AI Open. The Express commerce API and the authenticated MCP server share the same SQLite-backed rules. Genie's web chat calls the MCP server over Streamable HTTP and shows its tool activity, live cart, and delivery updates.
+
+## Run locally
+
+Requires Node.js 24 and npm.
+
+```sh
+npm ci
+npm start
+```
+
+Open [Genie](http://127.0.0.1:3000), create an account, and try “order something spicy under ₹300 in 30 minutes, vegetarian, no peanuts.” After the preview, try “make it two,” “swap it for something less spicy,” or “yes.” Try “track my order” after checkout, or “my usual” in a later chat to use the last order as a starting point. A fresh account has one cart and its own order history.
+
+The server reads the 120 restaurants and 3,000 dishes directly from `data/`, preserving their original IDs. The 40 supplied prompts seed the eval harness. The local SQLite database is under `var/`.
+
+## Connect an MCP client
+
+Use **Streamable HTTP**, endpoint **`/mcp`**, and header **`Authorization: Bearer <token>`**. Get an isolated test token with **`POST /api/eval/token`**. The endpoint accepts `veg`, `jain`, `eggetarian`, and `nonveg`. To avoid displaying the bearer in an interactive shell, capture it directly.
+
+```sh
+TWIGGY_TOKEN=$(curl --fail --silent --show-error http://127.0.0.1:3000/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
+  | node -pe 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).token')
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:3000/mcp \
+  --transport http --method tools/list --header "Authorization: Bearer ${TWIGGY_TOKEN}"
+unset TWIGGY_TOKEN
+```
+
+A signed-in user can also obtain a 24-hour bearer from `POST /api/auth/mcp-token` with their session cookie. Use a bearer-aware client such as MCP Inspector or Cursor. Clients that require OAuth discovery need an additional OAuth integration.
+
+| Tool | Main inputs |
+| --- | --- |
+| `search_restaurants` | `query` (restaurant name), `dish_query`, `cuisine`, `diet`, `veg_only`, `exclude_allergens`, `max_total` (per dish), `max_eta_minutes`, `min_rating` |
+| `get_menu` | `restaurant_id`, optional dish and restriction filters |
+| `add_to_cart` | `dish_id`, `quantity`, optional `max_total` (whole cart), `mode` for add/set/remove/replace |
+| `view_cart` | No arguments |
+| `preview_order` | No arguments initially. For high totals, pass the first `confirmation_id` and `high_total_acknowledged: true` after approval |
+| `place_order` | `confirmation_id` from the current valid preview |
+| `track_order`, `cancel_order` | Optional `order_id` (defaults to your latest order) |
+
+The client can read full input and output schemas from `tools/list`. The server checks restaurant state, profile restrictions, and cart limits again during checkout. A change to the cart invalidates earlier previews. The confirmation ID is single-use, expires after five minutes, and belongs to the user and cart revision that created it. Above ₹2,000, show and approve two distinct previews.
+
+## Commerce REST API
+
+| Method and route | Purpose |
+| --- | --- |
+| `POST /api/auth/signup`, `POST /api/auth/login` | Create a profile with email, password and delivery address, or log in |
+| `POST /api/auth/logout`, `GET /api/profile`, `POST /api/auth/mcp-token` | Revoke session, read profile, or issue a real-user MCP bearer |
+| `POST /api/restaurants/search`, `GET /api/restaurants/:restaurant_id/menu` | Search the delivery city and read a menu |
+| `GET /api/cart`, `POST /api/cart/items` | Read or edit your cart |
+| `POST /api/orders/preview`, `POST /api/orders` | Preview and place an order |
+| `GET /api/orders/:order_id`, `POST /api/orders/:order_id/cancel` | Track or cancel your order |
+| `POST /api/chat`, `GET /api/order-events/:order_id` | Stream chat activity and simulated order updates |
+
+Commerce endpoints accept the session cookie or bearer. Signup's `profile` can include `coordinates: { lat, lng }`. With an address but no coordinates, ETA uses the city centre plus prep time. The challenge's test-token profile can omit the address. See the [Postman collection](postman/Twiggy.postman_collection.json) for a local REST smoke check.
+
+## Test and evaluate
+
+```sh
+npm test
+npm run eval
+npm run eval -- --detail
+```
+
+The eval script runs all 40 original prompts over the same SSE and Streamable HTTP paths used in the app. Each case gets a new user and checks cart contents and the persisted order lifecycle, including the absence of an order before approval. The run includes synthetic confirmation replies where requested. Latency covers the full localhost task, including follow-ups, and excludes simulated delivery time. The deterministic dialogue controller requires no hosted model and incurs no model fees.
+
+| Local run · 23 Dec 2026 | Result |
+| --- | ---: |
+| Task success | 35 / 40 (87.5%) |
+| Constraint violations | 0 |
+| Average MCP tool calls per task | 3.55 |
+| Mean end-to-end latency | 28.0 ms |
+| Model cost | $0.00 |
+
+Failed cases 5, 15, 20, 29, and 34 requested dishes or a cuisine absent from the respective city catalogue. Case 5 also expected a high-total prompt for ten paneer biryanis, but no cart could be created. Separate tests verify the ₹2,000 confirmation flow using an available dish.
+
+**Walkthrough example.** The initial Delhi “chicken biryani for two” eval returned a generic unavailable response. The catalogue has no matching Delhi dish. Genie now offers an explicit alternative search, preserves profile, quantity, and budget, and waits for the user to select an alternative before staging it. The original eval still counts as a failure because it requests chicken biryani. A separate integration test exercises the full alternative conversation.
+
+## Deploy the demo
+
+Use one Node 24 service behind an HTTPS proxy and mount a persistent volume for SQLite. Configure the reverse proxy to pass through SSE without buffering. The [Dockerfile](Dockerfile) builds one image for the web app, REST API, and MCP endpoint.
+
+```sh
+docker build -t twiggy-genie .
+docker volume create twiggy-data
+docker run --name twiggy-genie -p 127.0.0.1:3000:3000 \
+  -e PUBLIC_ORIGIN=https://your-twiggy-host.example \
+  -e ENABLE_EVAL_TOKENS=true \
+  -v twiggy-data:/app/var twiggy-genie
+```
+
+Use the deployment URL for both the browser and MCP clients. Set `PUBLIC_ORIGIN` to the exact HTTPS origin. The unauthenticated test-token endpoint is off by default in production. Enable it for the competition deployment so the evaluator can connect. Orders are simulated, the catalogue’s allergen labels do not attest to kitchen cross-contact, and availability uses its seeded open flags.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for checkout invariants, dialogue choices, and deployment assumptions.

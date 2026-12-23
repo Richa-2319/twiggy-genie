@@ -1,0 +1,34 @@
+# Twiggy Genie architecture
+
+```mermaid
+flowchart LR
+    Browser["Genie web · chat, cart, tracking"] -->|SSE and session cookie| Genie["Genie dialogue controller"]
+    Genie -->|authenticated Streamable HTTP| MCP["/mcp · official SDK"]
+    Assistant["External MCP client"] -->|user bearer| MCP
+    REST["Commerce REST API"] --> Commerce["Commerce rules"]
+    MCP --> Commerce
+    Commerce --> Catalog["Read-only JSON catalogue"]
+    Commerce --> SQLite["SQLite · accounts, carts, checkout, orders"]
+```
+
+## Checkout
+
+Every mutation runs inside a SQLite write transaction. A preview issues one opaque, randomly generated five-minute confirmation per user and cart revision. Only its digest is stored in the confirmation table. Changing the cart invalidates that confirmation. The placement transaction revalidates the whole cart, inserts the order and clears the cart and confirmation together. A retry using the same ID fails and the existing order can be read through tracking.
+
+Over ₹2,000, the first confirmation identifies the high-total preview only. A second preview requires the first ID plus acknowledgement and issues a different placeable ID. In Genie, the controller gates both phases on distinct affirmative turns after their previews. Bare MCP clients implement their own approval UI. A bearer and a valid confirmation prove access and preview state. Demonstrating an individual human clicked approval in an external client would require a trusted client or a separate approval interface.
+
+## Catalogue and constraints
+
+Descriptions are excluded at materialization, before results can enter the tool context. Raw dataset files remain offline server assets. Diet and known allergen metadata come from stable dish IDs. Dietary constraints can narrow the account profile. Ingredient exclusions accumulate in a cart. Search's max price is per dish, while cart caps cover all quantities. Totals are integer rupees and the simulation has no fees.
+
+ETA is prep minutes plus a four-minute handoff and three minutes per kilometre of great-circle distance. Coordinates supplied at signup or token creation represent the delivery location. When coordinates are absent, ETA uses the city centre as a disclosed approximation. Seeded open flags control availability so hidden tests and evals remain deterministic across times of day.
+
+## Dialogue and simulation
+
+The controller recognizes dish, cuisine, diet, allergen, ETA, budget and quantity expressions. Under-specified requests ask one question. A specific ordering request can stage eligible items and show the cart. Browse requests return options, and an ordinal reply selects an option against the original constraints and cart revision. Quantity and swap requests use the same cart mutation tool as external clients. A no-match case can offer safe alternatives after the user opts in. Unavailable requested items never silently become other dishes.
+
+Order state derives from elapsed server time so the simulator survives restarts. Each stage takes 12 seconds and cancellation closes at out-for-delivery. An authenticated SSE stream polls the tracking tool and sends updates only when status changes.
+
+## Deployment model
+
+Run one Node.js process with a persistent SQLite volume and an HTTPS reverse proxy. The browser uses a strict HttpOnly session cookie. MCP requires a bearer on every request. Sessions have finite lifetimes and the database stores token digests. The Docker image serves both the app and the MCP endpoint. The challenge uses simulated orders, fixed availability and metadata-based allergens. Kitchen cross-contact and geocoding require real restaurant and location integrations.
