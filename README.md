@@ -2,6 +2,10 @@
 
 Twiggy Genie is a food-ordering demo for India AI Open. The Express commerce API and the authenticated MCP server share the same SQLite-backed rules. Genie's web chat calls the MCP server over Streamable HTTP and shows its tool activity, live cart, and delivery updates.
 
+[Open Genie](https://twiggy-genie-production-7f1ab04d.up.railway.app/) · [Health check](https://twiggy-genie-production-7f1ab04d.up.railway.app/api/health)
+
+The hosted MCP endpoint is `https://twiggy-genie-production-7f1ab04d.up.railway.app/mcp`. Orders are simulated. Use a fictional address for the demo.
+
 ## Run locally
 
 Requires Node.js 24 and npm.
@@ -20,14 +24,17 @@ The server reads the 120 restaurants and 3,000 dishes directly from `data/`, pre
 Use **Streamable HTTP**, endpoint **`/mcp`**, and header **`Authorization: Bearer <token>`**. Get an isolated test token with **`POST /api/eval/token`**. The endpoint accepts `veg`, `jain`, `eggetarian`, and `nonveg`. To avoid displaying the bearer in an interactive shell, capture it directly.
 
 ```sh
-TWIGGY_TOKEN=$(curl --fail --silent --show-error http://127.0.0.1:3000/api/eval/token \
+TWIGGY_BASE_URL=https://twiggy-genie-production-7f1ab04d.up.railway.app
+TWIGGY_TOKEN=$(curl --fail --silent --show-error "$TWIGGY_BASE_URL/api/eval/token" \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
   | node -pe 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).token')
-npx @modelcontextprotocol/inspector --cli http://127.0.0.1:3000/mcp \
+npx @modelcontextprotocol/inspector --cli "$TWIGGY_BASE_URL/mcp" \
   --transport http --method tools/list --header "Authorization: Bearer ${TWIGGY_TOKEN}"
 unset TWIGGY_TOKEN
 ```
+
+For local testing, set `TWIGGY_BASE_URL=http://127.0.0.1:3000` before requesting the token. Use the same host for the token and the MCP connection.
 
 A signed-in user can also obtain a 24-hour bearer from `POST /api/auth/mcp-token` with their session cookie. Use a bearer-aware client such as MCP Inspector or Cursor. Clients that require OAuth discovery need an additional OAuth integration.
 
@@ -63,17 +70,20 @@ Commerce endpoints accept the session cookie or bearer. Signup's `profile` can i
 npm test
 npm run eval
 npm run eval -- --detail
+EVAL_BASE_URL=https://twiggy-genie-production-7f1ab04d.up.railway.app npm run eval
 ```
 
-The eval script runs all 40 original prompts over the same SSE and Streamable HTTP paths used in the app. Each case gets a new user and checks cart contents and the persisted order lifecycle, including the absence of an order before approval. The run includes synthetic confirmation replies where requested. Latency covers the full localhost task, including follow-ups, and excludes simulated delivery time. The deterministic dialogue controller requires no hosted model and incurs no model fees.
+The eval script runs all 40 original prompts over the same SSE and Streamable HTTP paths used in the app. Each case gets a new user and checks cart contents and the persisted order lifecycle, including the absence of an order before approval. The run includes synthetic confirmation replies where requested. Latency covers the full task, including follow-ups and network round trips, and excludes simulated delivery time. The deterministic dialogue controller requires no hosted model and incurs no model fees.
 
-| Local run · 23 Dec 2026 | Result |
-| --- | ---: |
-| Task success | 35 / 40 (87.5%) |
-| Constraint violations | 0 |
-| Average MCP tool calls per task | 3.55 |
-| Mean end-to-end latency | 28.0 ms |
-| Model cost | $0.00 |
+| 23 Dec 2026 | Local | Railway over HTTPS |
+| --- | ---: | ---: |
+| Task success | 35 / 40 (87.5%) | 35 / 40 (87.5%) |
+| Constraint violations | 0 | 0 |
+| Average MCP tool calls per task | 3.55 | 3.55 |
+| Mean end-to-end latency | 28.0 ms | 1,415 ms |
+| Model cost | $0.00 | $0.00 |
+
+MCP Inspector listed all eight tools and retrieved the menu for R001 on the hosted service. A separate live test observed all five order states from PLACED through DELIVERED over SSE. After restarting the Railway service, the same test account could still retrieve its cart.
 
 Failed cases 5, 15, 20, 29, and 34 requested dishes or a cuisine absent from the respective city catalogue. Case 5 also expected a high-total prompt for ten paneer biryanis, but no cart could be created. Separate tests verify the ₹2,000 confirmation flow using an available dish.
 
@@ -91,6 +101,8 @@ docker run --name twiggy-genie -p 127.0.0.1:3000:3000 \
   -e ENABLE_EVAL_TOKENS=true \
   -v twiggy-data:/app/var twiggy-genie
 ```
+
+The Railway deployment runs the Docker image from commit `e6a0462`. A persistent volume mounts at `/app/var`. Its `twiggy` subdirectory belongs to the container's `node` user with mode `0700`. Set `DATABASE_PATH=/app/var/twiggy/twiggy.sqlite` and use that same volume on subsequent deployments.
 
 Use the deployment URL for both the browser and MCP clients. Set `PUBLIC_ORIGIN` to the exact HTTPS origin. The unauthenticated test-token endpoint is off by default in production. Enable it for the competition deployment so the evaluator can connect. Orders are simulated, the catalogue’s allergen labels do not attest to kitchen cross-contact, and availability uses its seeded open flags.
 
