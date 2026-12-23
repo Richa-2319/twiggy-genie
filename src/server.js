@@ -9,6 +9,7 @@ import { createCommerce, tools } from './commerce.js';
 import { connectTwiggy, mcpHandler } from './mcp.js';
 import { respond } from './genie.js';
 import { approval } from './language.js';
+import { cookie, mountOAuth } from './oauth.js';
 import { CommerceError, createStore } from './store.js';
 
 const credentials = z.object({
@@ -58,7 +59,9 @@ export async function start({
     });
     const allowedOrigin = origin && (origin === publicOrigin ||
       (local && [`http://${req.get('Host')}`, `https://${req.get('Host')}`].includes(origin)));
-    if (origin && !allowedOrigin) return res.status(403).json({ code: 'ORIGIN_FORBIDDEN', message: 'Origin not allowed.' });
+    const chatgptClient = origin === 'https://chatgpt.com' &&
+      (/^\/mcp\/?$/.test(req.path) || /^\/oauth\/(register|token|revoke)$/.test(req.path) || req.path.startsWith('/.well-known/'));
+    if (origin && !allowedOrigin && !chatgptClient) return res.status(403).json({ code: 'ORIGIN_FORBIDDEN', message: 'Origin not allowed.' });
     next();
   });
   app.use(express.json({ limit: '24kb' }));
@@ -70,7 +73,8 @@ export async function start({
     for (const [key, bucket] of attempts) if (bucket.expires <= now) attempts.delete(key);
     const key = req.ip + '|' + req.path;
     const bucket = attempts.get(key) ?? { count: 0, expires: now + 60_000 };
-    if (bucket.count >= (req.path === '/api/eval/token' ? 90 : 15) || (!attempts.has(key) && attempts.size >= 5_000)) {
+    const quota = ['/api/eval/token', '/oauth/token', '/oauth/revoke'].includes(req.path) ? 90 : 15;
+    if (bucket.count >= quota || (!attempts.has(key) && attempts.size >= 5_000)) {
       return res.status(429).set('Retry-After', '60').json({ code: 'RATE_LIMIT', message: 'Try again in a minute.' });
     }
     bucket.count += 1;
@@ -78,18 +82,20 @@ export async function start({
     next();
   }
 
+  // Do not trust the request's Host when publishing issuer or audience URLs.
+  const issuer = () => publicOrigin ?? new URL(endpoint).origin;
+  const oauth = mountOAuth(app, { store, issuer, cookieName, cookieSecure, limit });
+
   function authenticate(req, res, next) {
     const bearer = req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
     // The matched route is canonical even if Express accepted a trailing slash or different casing.
     const isMcp = req.route.path === '/mcp';
     if (isMcp) res.set('Cache-Control', 'no-store');
-    const cookie = isMcp ? undefined :
-      req.get('Cookie')?.split(/;\s*/).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
-    req.bearer = bearer ?? cookie;
-    req.user = store.user(req.bearer);
+    req.bearer = bearer ?? (isMcp ? undefined : cookie(req, cookieName));
+    req.user = store.user(req.bearer) ?? (isMcp ? oauth.user(bearer) : null);
     const profileTag = req.get('X-Twiggy-Profile');
     if (!req.user || (profileTag && profileTag !== viewTag(req.user.id))) {
-      if (isMcp) res.set('WWW-Authenticate', 'Bearer realm="Twiggy MCP"');
+      if (isMcp) res.set('WWW-Authenticate', oauth.challenge());
       return res.status(401).json({ code: 'UNAUTHORIZED', message: 'Sign in or supply a valid bearer token.' });
     }
     next();
@@ -118,6 +124,19 @@ export async function start({
   });
   app.get('/api/profile', authenticate, (req, res) => {
     res.set('X-Twiggy-Profile', viewTag(req.user.id)).json({ profile: req.user.profile });
+  });
+  app.get('/api/auth/chatgpt', authenticate, (req, res) => {
+    res.json({ connected: oauth.connected(req.user.id) });
+  });
+  app.post('/api/auth/chatgpt/disconnect', authenticate, (req, res) => {
+    if (req.get('Authorization') || req.get('Origin') !== issuer() || !req.is('application/json')) {
+      return res.status(403).json({ message: 'Disconnect from your signed-in Twiggy profile.' });
+    }
+    store.transaction(() => {
+      store.db.prepare('DELETE FROM oauth_codes WHERE user_id=?').run(req.user.id);
+      store.db.prepare('DELETE FROM oauth_grants WHERE user_id=?').run(req.user.id);
+    });
+    res.status(204).end();
   });
   if (enableEval) app.post('/api/eval/token', limit, (req, res) => {
     const profile = profileInput.parse(req.body);

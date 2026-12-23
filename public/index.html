@@ -101,6 +101,15 @@
   <dialog id="profile-dialog" aria-labelledby="profile-title">
     <div class="dialog-title"><h2 id="profile-title">Your profile</h2><button type="button" class="icon-button" id="close-profile" aria-label="Close" data-icon="close"></button></div>
     <p id="profile-details"></p>
+    <section class="connection" aria-labelledby="connection-name">
+      <div><h3 id="connection-name">ChatGPT</h3><span id="connection-status" role="status"></span></div>
+      <p>In ChatGPT’s custom MCP settings, add this server with OAuth and dynamic client registration. Sign in here when ChatGPT asks.</p>
+      <code id="mcp-url"></code>
+      <div>
+        <button type="button" class="outline" id="copy-mcp">Copy MCP URL</button>
+        <button type="button" class="text-button" id="disconnect" hidden>Disconnect</button>
+      </div>
+    </section>
     <button type="button" class="outline" id="logout">Sign out</button>
   </dialog>
 </body>

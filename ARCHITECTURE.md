@@ -11,6 +11,14 @@ flowchart LR
     Commerce --> SQLite["SQLite · accounts, carts, checkout, orders"]
 ```
 
+## ChatGPT account linking
+
+Twiggy serves MCP protected-resource and authorization-server metadata at its configured public HTTPS origin. The authorization-code flow uses the official MCP SDK for registration, S256 PKCE exchange and revocation. Dynamic clients can register only ChatGPT’s stable callback or a connection-specific ChatGPT callback. Callback matches are exact at authorization and exchange. Both consent outcomes return the original state and the configured issuer.
+
+A ten-minute request cookie identifies a pending consent in this single process. The decision must originate on Twiggy and match the browser session that viewed it. A restart during this step requires a fresh connection attempt. Granting access issues a single-use 90-second code tied to that account, client, redirect URI, PKCE challenge, scope and MCP resource. The database stores digests of client secrets, authorization codes and access and refresh tokens.
+
+The `twiggy:orders` scope permits the eight simulated commerce tools. OAuth access tokens last at most one hour and work only at `/mcp`. With `offline_access`, refresh tokens rotate within a 30-day grant. Reuse of a spent refresh token revokes that grant. Profile disconnect invalidates issued grants and unredeemed authorization codes for the account. Browser sessions and evaluation bearers remain separate. This is a demo authorization server with ChatGPT-specific registration and a single SQLite writer.
+
 ## Checkout
 
 Every mutation runs inside a SQLite write transaction. A preview issues one opaque, randomly generated five-minute confirmation per user and cart revision. Only its digest is stored in the confirmation table. Changing the cart invalidates that confirmation. The placement transaction revalidates the whole cart, inserts the order and clears the cart and confirmation together. A retry using the same ID fails and the existing order can be read through tracking.

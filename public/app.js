@@ -319,8 +319,41 @@ async function loadAccount() {
 $('auth-mode').onclick = () => switchMode(!signUp);
 $('close-dialog').onclick = () => $('auth-dialog').close();
 $('close-profile').onclick = () => $('profile-dialog').close();
-$('account').onclick = () => profile ? $('profile-dialog').showModal() : openAuth();
-$('location').onclick = () => profile ? $('profile-dialog').showModal() : openAuth(true);
+async function showAccount(create) {
+  if (!profile) return openAuth(create);
+  $('profile-dialog').showModal();
+  $('mcp-url').textContent = location.origin + '/mcp';
+  $('copy-mcp').textContent = 'Copy MCP URL';
+  $('connection-status').textContent = 'Checking…';
+  $('disconnect').hidden = true;
+  try {
+    const { connected } = await api('/api/auth/chatgpt');
+    $('connection-status').textContent = connected ? 'Connected' : 'Not connected';
+    $('disconnect').hidden = !connected;
+  } catch {
+    $('connection-status').textContent = 'Connection status unavailable';
+  }
+}
+$('account').onclick = () => showAccount(false);
+$('location').onclick = () => showAccount(true);
+$('copy-mcp').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('mcp-url').textContent);
+    $('copy-mcp').textContent = 'Copied';
+  } catch {
+    $('connection-status').textContent = 'Select and copy the URL below.';
+  }
+};
+$('disconnect').onclick = async () => {
+  if (!confirm('Revoke all ChatGPT connections to this Twiggy account?')) return;
+  try {
+    await api('/api/auth/chatgpt/disconnect', {});
+    $('disconnect').hidden = true;
+    $('connection-status').textContent = 'Disconnected';
+  } catch {
+    $('connection-status').textContent = 'Couldn’t disconnect. Please try again.';
+  }
+};
 $('auth-form').onsubmit = async event => {
   event.preventDefault();
   if ($('auth-submit').disabled) return;

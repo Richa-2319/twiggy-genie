@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { tools } from './commerce.js';
+import { ordersScope } from './grants.js';
 import { CommerceError } from './store.js';
 
 export function mcpHandler(commerce) {
@@ -15,6 +16,7 @@ export function mcpHandler(commerce) {
       const readOnly = ['search_restaurants', 'get_menu', 'view_cart', 'track_order'].includes(name);
       server.registerTool(name, {
         description: tool.description, inputSchema: tool.input, outputSchema: tool.output,
+        _meta: { securitySchemes: [{ type: 'oauth2', scopes: [ordersScope] }] },
         annotations: { readOnlyHint: readOnly, destructiveHint: ['add_to_cart', 'cancel_order'].includes(name), openWorldHint: false }
       }, args => {
         try {

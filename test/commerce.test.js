@@ -175,7 +175,9 @@ test('sign up, sign out and login preserve the account and profile', async () =>
   for (const path of ['/mcp', '/mcp/', '/MCP']) {
     const response = await post(path, {}, cookie);
     assert.equal(response.status, 401, path + ' must require a bearer even with a valid browser session');
-    assert.equal(response.headers.get('www-authenticate'), 'Bearer realm="Twiggy MCP"');
+    const challenge = response.headers.get('www-authenticate');
+    assert.ok(challenge.startsWith('Bearer realm="Twiggy MCP"'));
+    assert.ok(challenge.includes('resource_metadata="' + app.url + '/.well-known/oauth-protected-resource/mcp"'));
   }
   const mcpToken = await post('/api/auth/mcp-token', {}, cookie);
   assert.equal(mcpToken.status, 200);

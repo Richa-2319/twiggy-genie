@@ -21,6 +21,16 @@ To try a clarification, use a Hyderabad profile with a ₹900 budget and ask “
 
 The server reads the 120 restaurants and 3,000 dishes directly from `data/`, preserving their original IDs. The 40 supplied prompts seed the eval harness. The local SQLite database is under `var/`.
 
+## Connect ChatGPT web
+
+1. Create a [Twiggy account](https://twiggy-genie-production-7f1ab04d.up.railway.app/) with a demo address. In **Profile**, use **Copy MCP URL**.
+2. In [ChatGPT Plugins](https://chatgpt.com/plugins), use **+ → Add custom MCP server** if your workspace allows it. Name it **Twiggy Genie** and enter `https://twiggy-genie-production-7f1ab04d.up.railway.app/mcp`.
+3. Choose **OAuth** and **Dynamic client registration** if prompted. Leave static credentials empty. Review the permissions and create and install the plugin. Sign in on the Twiggy page, check the account and choose **Allow**.
+4. In a new chat, select **@Twiggy Genie** and try “Find vegetarian food under ₹300 in my city. Show me the cart before ordering.” Leave write confirmations enabled.
+5. To revoke all ChatGPT connections for this account, open **Twiggy → Profile → Disconnect**. Signing out of the website alone leaves granted access active.
+
+The authorization server advertises S256 PKCE and dynamic registration. Its callbacks are restricted to ChatGPT. [Resource metadata](https://twiggy-genie-production-7f1ab04d.up.railway.app/.well-known/oauth-protected-resource/mcp) and [authorization server metadata](https://twiggy-genie-production-7f1ab04d.up.railway.app/.well-known/oauth-authorization-server) are public. The MCP tools still require authorization. See [OpenAI’s connection guide](https://developers.openai.com/api/docs/guides/custom-mcp-server) for workspace requirements.
+
 ## Connect an MCP client
 
 Use **Streamable HTTP**, endpoint **`/mcp`**, and header **`Authorization: Bearer <token>`**. Get an isolated test token with **`POST /api/eval/token`**. The endpoint accepts `veg`, `jain`, `eggetarian`, and `nonveg`. To avoid displaying the bearer in an interactive shell, capture it directly.
@@ -38,7 +48,7 @@ unset TWIGGY_TOKEN
 
 For local testing, set `TWIGGY_BASE_URL=http://127.0.0.1:3000` before requesting the token. Use the same host for the token and the MCP connection.
 
-A signed-in user can also obtain a 24-hour bearer from `POST /api/auth/mcp-token` with their session cookie. Use a bearer-aware client such as MCP Inspector or Cursor. Clients that require OAuth discovery need an additional OAuth integration.
+A signed-in user can also obtain a 24-hour bearer from `POST /api/auth/mcp-token` with their session cookie. Use a bearer-aware client such as MCP Inspector or Cursor. The OAuth and bearer flows use the same eight tools.
 
 | Tool | Main inputs |
 | --- | --- |
@@ -85,7 +95,7 @@ The eval script runs all 40 original prompts over the same SSE and Streamable HT
 | Mean end-to-end latency | 36.5 ms | 1,110 ms |
 | Model cost | $0.00 | $0.00 |
 
-The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 26 cases, including ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
+The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 36 cases, including OAuth consent, code and token rotation, revocation, ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
 
 A Chrome walkthrough checked sign-up, cart previews, quantity buttons, explicit dish choices, refresh, cross-tab updates and simulated checkout. The local resilience test removed cart frames from the chat stream. The sidebar still recovered the two-item ₹544 total from the saved cart.
 

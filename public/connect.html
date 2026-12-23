@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf8f5">
+  <meta name="referrer" content="no-referrer">
+  <title>Connect Twiggy Genie to ChatGPT</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/connect.css">
+  <script src="/connect.js" type="module"></script>
+</head>
+<body>
+  <main class="connect">
+    <div class="brand" aria-label="Twiggy Genie">
+      <span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2zM19 14v6m-3-3h6M5 13v5m-2.5-2.5h5"/></svg></span>
+      <span>twiggy<span class="brand-genie">genie</span></span>
+    </div>
+
+    <section class="side-card" aria-labelledby="title">
+      <h1 id="title">Connect Twiggy to ChatGPT</h1>
+      <noscript>Enable JavaScript and restart the connection from ChatGPT.</noscript>
+      <p id="status" role="status"></p>
+
+      <form id="login" method="post" hidden>
+        <p>Sign in to Twiggy to review what ChatGPT can access.</p>
+        <label>Email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" minlength="10" maxlength="128" required></label>
+      </form>
+
+      <div id="review" hidden>
+        <div class="identity">
+          <div><small>Signed in as</small><strong id="email"></strong></div>
+          <button id="switch" class="text-button" type="button">Switch account</button>
+        </div>
+        <h2>Allow ChatGPT to</h2>
+        <ul>
+          <li>
+            <span class="panel-icon peach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18a9 9 0 0 1-18 0zm3 7h12M9 9c-2-2 2-3 0-5m5 5c-2-2 2-3 0-5"/></svg></span>
+            Search restaurants and browse menus in your city.
+          </li>
+          <li>
+            <span class="panel-icon yellow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h3l3 11h10l3-8H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg></span>
+            View and change the items in your cart.
+          </li>
+          <li>
+            <span class="panel-icon green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l2 13H3L5 8zm4 2V6a3 3 0 0 1 6 0v4"/></svg></span>
+            Preview, place, track and cancel simulated orders.
+          </li>
+          <li id="offline" hidden>
+            <span class="panel-icon lavender"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            Keep this access even when you’re away from ChatGPT.
+          </li>
+        </ul>
+        <p class="note">Orders are simulated. You won’t be charged or receive a delivery.</p>
+      </div>
+
+      <p id="error" role="alert"></p>
+      <button id="retry" class="outline" type="button" hidden>Try again</button>
+      <div id="actions" hidden>
+        <button id="deny" class="outline" type="button">Deny</button>
+        <button id="sign-in" class="primary" type="submit" form="login" hidden>Sign in</button>
+        <button id="allow" class="primary" type="button" hidden>Allow</button>
+      </div>
+      <div id="signup" hidden>
+        <a href="/" target="_blank" rel="noopener noreferrer">Create an account <span aria-hidden="true">↗</span><span class="sr-only"> in a new tab</span></a>
+        <button class="text-button" id="refresh" type="button">Refresh sign-in</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,35 @@
+body { display: flex; min-height: 100dvh; padding: 36px 14px; }
+.connect { width: min(100%, 490px); margin: auto; font-size: 15px; line-height: 1.45; }
+.brand { display: flex; justify-content: center; margin-bottom: 24px; }
+.side-card { padding: 30px; }
+h1 { font: 600 31px/1.15 Georgia, serif; letter-spacing: -1.1px; text-wrap: balance; }
+h2 { margin: 23px 0 14px; font-size: 16px; }
+#status:not(:empty), #error:not(:empty), #retry { margin-top: 16px; }
+#status, #login p, .note, .identity small { color: var(--muted); }
+#login { display: grid; gap: 16px; margin-top: 10px; }
+#login label { display: grid; gap: 5px; min-width: 0; font-weight: 700; font-size: 13px; }
+#login input { min-width: 0; width: 100%; border: 1px solid #dfd3cb; border-radius: 10px; padding: 11px; background: #fffdfb; font-size: 16px; font-weight: 400; color: var(--ink); }
+.identity, #signup { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; column-gap: 10px; }
+.identity { margin-top: 20px; border-radius: 12px; padding: 12px 15px; background: var(--ground); }
+.identity div { min-width: 0; }
+.identity strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.identity small { display: block; font-size: 12px; }
+ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 13px; }
+li { display: flex; align-items: center; gap: 13px; font-size: 14px; }
+.note { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
+#error { color: #a33121; font-size: 14px; }
+#actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 22px; }
+.primary, .outline { min-height: 46px; font-size: 15px; }
+.primary { background: var(--accent); }
+button:disabled { opacity: .6; }
+#signup { margin-top: 10px; }
+#signup a, .text-button { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: 13px; color: var(--accent); font-weight: 700; padding: 0; }
+#signup a:hover, .text-button:hover { text-decoration: underline; }
+@media (max-width: 500px) {
+  body { padding: 20px 12px; }
+  .brand { margin-bottom: 16px; }
+  .side-card { padding: 20px; }
+  h1 { font-size: 27px; }
+  .identity { padding: 10px 12px; }
+  #signup { justify-content: space-evenly; }
+}

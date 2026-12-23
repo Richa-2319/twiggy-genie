@@ -141,6 +141,11 @@ dialog input, dialog select { width: 100%; border: 1px solid var(--line); border
 #auth-error:empty { display: none; }
 .text-button { color: var(--accent); background: transparent; border: 0; padding: 7px; font-size: 12px; font-weight: 800; }
 #profile-details { white-space: pre-line; margin-bottom: 16px; line-height: 1.75; overflow-wrap: anywhere; }
+.connection { border-block: 1px solid var(--line); margin-bottom: 18px; padding-block: 16px; display: grid; gap: 11px; }
+.connection div { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.connection h3 { font-size: 15px; }
+.connection p, #connection-status { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.connection code { background: var(--ground); padding: 10px; font-size: 12px; border-radius: 9px; overflow-wrap: anywhere; user-select: all; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 970px) {
   .workspace, .header-inner { padding-left: 22px; padding-right: 22px; }
