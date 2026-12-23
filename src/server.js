@@ -44,7 +44,7 @@ export async function start({
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy': "default-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
     });
-    if (req.path.startsWith('/api/') || req.path === '/mcp') res.set('Cache-Control', 'no-store');
+    if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
     const origin = req.get('Origin');
     const local = ['localhost', '127.0.0.1', '[::1]'].some(hostname => {
       const hostHeader = req.get('Host') ?? '';
@@ -74,12 +74,15 @@ export async function start({
 
   function authenticate(req, res, next) {
     const bearer = req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
-    const cookie = req.path === '/mcp' ? undefined :
+    // The matched route is canonical even if Express accepted a trailing slash or different casing.
+    const isMcp = req.route.path === '/mcp';
+    if (isMcp) res.set('Cache-Control', 'no-store');
+    const cookie = isMcp ? undefined :
       req.get('Cookie')?.split(/;\s*/).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
     req.bearer = bearer ?? cookie;
     req.user = store.user(req.bearer);
     if (!req.user) {
-      if (req.path === '/mcp') res.set('WWW-Authenticate', 'Bearer realm="Twiggy MCP"');
+      if (isMcp) res.set('WWW-Authenticate', 'Bearer realm="Twiggy MCP"');
       return res.status(401).json({ code: 'UNAUTHORIZED', message: 'Sign in or supply a valid bearer token.' });
     }
     next();
