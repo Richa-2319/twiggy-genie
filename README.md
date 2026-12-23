@@ -82,10 +82,12 @@ The eval script runs all 40 original prompts over the same SSE and Streamable HT
 | Task success | 35 / 40 (87.5%) | 35 / 40 (87.5%) |
 | Constraint violations | 0 | 0 |
 | Average MCP tool calls per task | 3.55 | 3.55 |
-| Mean end-to-end latency | 28.0 ms | 1,415 ms |
+| Mean end-to-end latency | 36.5 ms | 1,110 ms |
 | Model cost | $0.00 | $0.00 |
 
-The separate regression suite covers 26 cases, including ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
+The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 26 cases, including ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
+
+A Chrome walkthrough checked sign-up, cart previews, quantity buttons, explicit dish choices, refresh, cross-tab updates and simulated checkout. The local resilience test removed cart frames from the chat stream. The sidebar still recovered the two-item ₹544 total from the saved cart.
 
 MCP Inspector listed all eight tools and retrieved the menu for R001 on the hosted service. A separate live test observed all five order states from PLACED through DELIVERED over SSE. After restarting the Railway service, the same test account could still retrieve its cart.
 
