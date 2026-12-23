@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -7,6 +8,7 @@ import { cities, profileInput } from './catalog.js';
 import { createCommerce, tools } from './commerce.js';
 import { connectTwiggy, mcpHandler } from './mcp.js';
 import { respond } from './genie.js';
+import { approval } from './language.js';
 import { CommerceError, createStore } from './store.js';
 
 const credentials = z.object({
@@ -14,8 +16,12 @@ const credentials = z.object({
   password: z.string().min(10).max(128)
 });
 const signUp = credentials.extend({ profile: profileInput.refine(value => value.address, 'A delivery address is required.') });
-const chatInput = z.object({ message: z.string().trim().min(1).max(800) });
+const chatInput = z.object({
+  message: z.string().trim().min(1).max(800), expected_revision: z.number().int().nonnegative().optional()
+});
 const cookieName = 'twiggy_session';
+// These preconditions only detect stale browser views. Authentication still requires the cookie or bearer.
+const viewTag = value => createHash('sha256').update(JSON.stringify(value)).digest('base64url');
 
 function stream(res) {
   res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform',
@@ -81,7 +87,8 @@ export async function start({
       req.get('Cookie')?.split(/;\s*/).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
     req.bearer = bearer ?? cookie;
     req.user = store.user(req.bearer);
-    if (!req.user) {
+    const profileTag = req.get('X-Twiggy-Profile');
+    if (!req.user || (profileTag && profileTag !== viewTag(req.user.id))) {
       if (isMcp) res.set('WWW-Authenticate', 'Bearer realm="Twiggy MCP"');
       return res.status(401).json({ code: 'UNAUTHORIZED', message: 'Sign in or supply a valid bearer token.' });
     }
@@ -109,7 +116,9 @@ export async function start({
     if (req.get('Authorization')) throw new CommerceError('SESSION_REQUIRED', 'Sign in to issue a new MCP token.', 403);
     res.json({ token: store.mcpToken(req.user.id) });
   });
-  app.get('/api/profile', authenticate, (req, res) => res.json({ profile: req.user.profile }));
+  app.get('/api/profile', authenticate, (req, res) => {
+    res.set('X-Twiggy-Profile', viewTag(req.user.id)).json({ profile: req.user.profile });
+  });
   if (enableEval) app.post('/api/eval/token', limit, (req, res) => {
     const profile = profileInput.parse(req.body);
     res.json({ token: store.evalUser({ ...profile, address: profile.address ?? profile.city + ' city centre (evaluation)' }) });
@@ -132,17 +141,32 @@ export async function start({
   }
   app.all('/mcp', authenticate, mcpHandler(commerce));
   app.post('/api/chat', authenticate, async (req, res) => {
-    const { message } = chatInput.parse(req.body);
+    const { message, expected_revision } = chatInput.parse(req.body);
     if (inFlight.has(req.user.id)) throw new CommerceError('CHAT_BUSY', 'Genie is still working on your previous message.', 409);
+    const replyTag = req.get('X-Twiggy-Reply');
+    if (req.get('X-Twiggy-Profile') && !replyTag && (approval.test(message) || /^approve budget[.! ]*$/i.test(message))) {
+      throw new CommerceError('REVIEW_REQUIRED', 'Review your cart in this tab before confirming.', 409);
+    }
+    if (replyTag && replyTag !== viewTag(store.chat(req.user.id))) {
+      throw new CommerceError('CHAT_CHANGED', 'The conversation changed in another tab. Review your cart again.', 409);
+    }
     inFlight.add(req.user.id);
-    const emit = stream(res);
+    const write = stream(res);
+    let revision = store.cart(req.user.id).revision;
+    const emit = (event, data) => {
+      if (event === 'cart') revision = data.revision;
+      write(event, data);
+    };
     // A dropped browser connection must not leave a hidden confirmation usable in chat.
     let disconnected = false;
     res.on('close', () => { disconnected = !res.writableFinished; });
     try {
-      const result = await respond({ user: req.user, bearer: req.bearer, message, endpoint, store, emit });
+      const result = await respond({ user: req.user, bearer: req.bearer, message, expectedRevision: expected_revision, endpoint, store, emit });
       for (const chunk of result.text.match(/\S+\s*|\s+/g) ?? []) emit('delta', { text: chunk });
-      emit('done', { outcome: result.outcome, cost_usd: result.cost_usd });
+      emit('done', {
+        outcome: result.outcome, cost_usd: result.cost_usd, choices: result.choices,
+        cart_revision: revision, reply_tag: viewTag(store.chat(req.user.id))
+      });
     } catch (error) {
       console.error('Chat failed:', error.name);
       emit('chat_error', { message: 'Genie is temporarily unavailable. Refresh your cart before retrying.' });

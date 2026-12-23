@@ -17,6 +17,8 @@ npm start
 
 Open [Genie](http://127.0.0.1:3000), create an account, and try “order something spicy under ₹300 in 30 minutes, vegetarian, no peanuts.” After the preview, try “make it two,” “swap it for something less spicy,” or “yes.” Try “track my order” after checkout, or “my usual” in a later chat to use the last order as a starting point. A fresh account has one cart and its own order history.
 
+To try a clarification, use a Hyderabad profile with a ₹900 budget and ask “Order a dosa or a thali for two under ₹900 in 40 minutes.” Pick a button or type “second one.” Genie waits for your choice, then previews the cart. The cart’s + and − buttons go through the same MCP tools as chat. On a phone, tap the total in the chat header to jump to the cart.
+
 The server reads the 120 restaurants and 3,000 dishes directly from `data/`, preserving their original IDs. The 40 supplied prompts seed the eval harness. The local SQLite database is under `var/`.
 
 ## Connect an MCP client
@@ -83,6 +85,8 @@ The eval script runs all 40 original prompts over the same SSE and Streamable HT
 | Mean end-to-end latency | 28.0 ms | 1,415 ms |
 | Model cost | $0.00 | $0.00 |
 
+The separate regression suite covers 26 cases, including ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
+
 MCP Inspector listed all eight tools and retrieved the menu for R001 on the hosted service. A separate live test observed all five order states from PLACED through DELIVERED over SSE. After restarting the Railway service, the same test account could still retrieve its cart.
 
 Failed cases 5, 15, 20, 29, and 34 requested dishes or a cuisine absent from the respective city catalogue. Case 5 also expected a high-total prompt for ten paneer biryanis, but no cart could be created. Separate tests verify the ₹2,000 confirmation flow using an available dish.
@@ -102,7 +106,7 @@ docker run --name twiggy-genie -p 127.0.0.1:3000:3000 \
   -v twiggy-data:/app/var twiggy-genie
 ```
 
-The Railway deployment runs the Docker image from commit `e6a0462`. A persistent volume mounts at `/app/var`. Its `twiggy` subdirectory belongs to the container's `node` user with mode `0700`. Set `DATABASE_PATH=/app/var/twiggy/twiggy.sqlite` and use that same volume on subsequent deployments.
+The Railway service uses the repository Dockerfile. Deployments are uploaded manually from the tested source files. A persistent volume mounts at `/app/var`. Its `twiggy` subdirectory belongs to the container's `node` user with mode `0700`. Set `DATABASE_PATH=/app/var/twiggy/twiggy.sqlite` and use that same volume on subsequent deployments.
 
 Use the deployment URL for both the browser and MCP clients. Set `PUBLIC_ORIGIN` to the exact HTTPS origin. The unauthenticated test-token endpoint is off by default in production. Enable it for the competition deployment so the evaluator can connect. Orders are simulated, the catalogue’s allergen labels do not attest to kitchen cross-contact, and availability uses its seeded open flags.
 

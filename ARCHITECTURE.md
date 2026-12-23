@@ -27,6 +27,10 @@ ETA is prep minutes plus a four-minute handoff and three minutes per kilometre o
 
 The controller recognizes dish, cuisine, diet, allergen, ETA, budget and quantity expressions. Under-specified requests ask one question. A specific ordering request can stage eligible items and show the cart. Browse requests return options, and an ordinal reply selects an option against the original constraints and cart revision. Quantity and swap requests use the same cart mutation tool as external clients. A no-match case can offer safe alternatives after the user opts in. Unavailable requested items never silently become other dishes.
 
+When a user gives alternatives or an edit matches several lines, Genie saves the intended action, relevant constraints, ordered choices, cart revision and a five-minute expiry. The next answer can identify the choice by name or number. A changed cart invalidates that choice. The dialogue controller never treats an unresolved choice as approval to place an order.
+
+The browser refreshes the authoritative cart after a chat stream finishes or fails, when the tab becomes visible, and every five seconds while visible and idle. Cart revisions prevent older reads from overwriting newer events. Browser requests carry separate checks for the current account and the previously displayed action. A stale approval in another tab cannot approve a newer preview. Direct MCP clients still own their approval interface.
+
 Order state derives from elapsed server time so the simulator survives restarts. Each stage takes 12 seconds and cancellation closes at out-for-delivery. An authenticated SSE stream polls the tracking tool and sends updates only when status changes.
 
 ## Deployment model

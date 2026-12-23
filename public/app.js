@@ -25,6 +25,11 @@ function drawIcons(root = document) {
 drawIcons();
 
 let profile;
+let profileTag;
+let replyTag;
+let cartRevision = -1;
+let cartRequest;
+let cartTimer;
 let pendingMessage;
 let busy = false;
 let signUp = false;
@@ -35,10 +40,20 @@ const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR
 const labels = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
 const stages = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 
-async function api(url, body) {
-  const response = await fetch(url, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+async function request(url, body, signal) {
+  const headers = profileTag ? { 'X-Twiggy-Profile': profileTag } : {};
+  if (url === '/api/chat' && replyTag) headers['X-Twiggy-Reply'] = replyTag;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, {
+    method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body), signal
   });
+  if (response.status === 401 && profile) endSession();
+  if (response.ok && url === '/api/profile') profileTag = response.headers.get('X-Twiggy-Profile');
+  return response;
+}
+
+async function api(url, body, signal) {
+  const response = await request(url, body, signal);
   if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.message ?? 'Request failed.'), { status: response.status });
@@ -68,6 +83,8 @@ function displayCart(cart) {
   const amount = cart.items.reduce((sum, item) => sum + item.quantity, 0);
   $('cart-count').textContent = amount + (amount === 1 ? ' item' : ' items');
   $('cart-total').textContent = money.format(cart.total);
+  $('mobile-cart').hidden = amount === 0;
+  $('mobile-summary').textContent = $('cart-count').textContent + ' · ' + money.format(cart.total);
   $('checkout').disabled = !amount || busy;
   const content = $('cart-content');
   content.replaceChildren();
@@ -75,25 +92,76 @@ function displayCart(cart) {
     const empty = element('div', 'empty-cart');
     const icon = element('span', 'empty-icon');
     icon.dataset.icon = 'bag';
-    empty.append(icon, element('h3', '', 'Your cart is empty'), element('p', '', 'Ask Genie to find something tasty. Your picks will show up here.'));
+    empty.append(icon, element('h3', '', 'Your cart is empty'), element('p', '', 'Choose a dish from Genie’s suggestions to add it here.'));
     content.append(empty);
     drawIcons(content);
     return;
   }
   const list = element('div', 'cart-list');
   list.append(element('h3', '', cart.restaurant.name), element('p', '', cart.eta_minutes + ' min estimated delivery'));
-  for (const item of cart.items) {
+  for (const [index, item] of cart.items.entries()) {
     const line = element('div', 'cart-item');
-    line.append(element('span', '', item.quantity + ' × ' + item.name), element('strong', '', money.format(item.line_total)));
+    const controls = element('div', 'quantity');
+    for (const delta of [-1, 1]) {
+      const next = item.quantity + delta;
+      const button = element('button', '', delta < 0 ? '−' : '+');
+      button.type = 'button';
+      button.ariaLabel = (next === 0 ? 'Remove ' : delta < 0 ? 'Decrease ' : 'Increase ') + item.name;
+      button.disabled = next > 50;
+      button.onclick = () => {
+        const target = 'item ' + (index + 1);
+        const message = next ? 'Change ' + target + ' to ' + next : 'Remove ' + target;
+        void send(message, cart.revision, message.replace(target, item.name));
+      };
+      controls.append(button);
+      if (delta < 0) controls.append(element('span', '', String(item.quantity)));
+    }
+    line.append(element('span', '', item.name), element('strong', '', money.format(item.line_total)), controls);
     list.append(line);
   }
   content.append(list);
 }
 let cartItems = 0;
 function updateCart(cart) {
+  if (!profile || cart.revision <= cartRevision) return;
+  cartRevision = cart.revision;
+  replyTag = null;
   cartItems = cart.items.length;
+  quickActions();
   displayCart(cart);
 }
+
+function endSession() {
+  clearInterval(cartTimer);
+  cartRequest?.abort();
+  orderStream?.close();
+  showProfile(null);
+  quickActions();
+  location.reload();
+}
+
+async function refreshCart(afterChat = false) {
+  if (!profile || (!afterChat && (busy || cartRequest || document.hidden))) return;
+  // An earlier read may predate the mutation even if it completes after the chat stream.
+  cartRequest?.abort();
+  const current = cartRequest = new AbortController();
+  try {
+    const cart = await api('/api/cart', undefined, AbortSignal.any([current.signal, AbortSignal.timeout(6000)]));
+    if (current !== cartRequest || !profile) return;
+    updateCart(cart);
+    $('cart-status').textContent = 'Live order preview';
+  } catch {
+    if (profile && current === cartRequest) $('cart-status').textContent = 'Couldn’t refresh cart. Retrying…';
+  } finally {
+    if (current === cartRequest) cartRequest = null;
+  }
+}
+document.addEventListener('visibilitychange', () => void refreshCart());
+window.addEventListener('focus', () => void refreshCart());
+window.addEventListener('online', () => void refreshCart());
+window.addEventListener('resize', () => {
+  if ($('welcome').hidden) scrollChat();
+});
 
 const stateLabel = status => status[0] + status.slice(1).toLowerCase().replaceAll('_', ' ');
 function showOrder(order, notify = false) {
@@ -127,20 +195,22 @@ function showOrder(order, notify = false) {
   }
 }
 
-function quickActions(outcome) {
+function quickActions(outcome, options = []) {
   const target = $('quick-actions');
   target.replaceChildren();
-  const choices = outcome === 'preview' || outcome === 'high_total' ? [['Yes, confirm', 'yes'], ['Not now', 'no']] :
-    outcome === 'budget_review' || outcome === 'high_total_budget' ? [['Approve this budget', 'approve budget'], ['Not now', 'no']] : [];
+  const choices = outcome === 'high_total' ? [['Yes, review again', 'yes'], ['Not now', 'no']] :
+    outcome === 'preview' ? [['Yes, confirm', 'yes'], ['Not now', 'no']] :
+    outcome === 'budget_review' || outcome === 'high_total_budget' ? [['Approve this budget', 'approve budget'], ['Not now', 'no']] :
+      options.map((label, i) => [label, 'option ' + (i + 1)]);
   target.hidden = !choices.length;
   for (const [label, message] of choices) {
     const button = element('button', '', label);
     button.type = 'button';
-    button.onclick = () => void send(message);
+    button.onclick = () => void send(message, undefined, options.length ? label : message);
     target.append(button);
   }
 }
-async function send(message) {
+async function send(message, expectedRevision, label = message) {
   if (busy || !message.trim()) return;
   if (!profile) {
     pendingMessage = message;
@@ -148,6 +218,7 @@ async function send(message) {
     return;
   }
   busy = true;
+  $('cart-content').inert = true;
   $('send').disabled = true;
   $('checkout').disabled = true;
   $('message').value = '';
@@ -159,13 +230,12 @@ async function send(message) {
   trace.append(caption, list);
   trace.hidden = true;
   const assistant = element('p', 'message assistant');
-  $('messages').append(element('p', 'message user', message), trace, assistant);
+  $('messages').append(element('p', 'message user', label), trace, assistant);
   const activities = [];
+  let result;
   scrollChat();
   try {
-    const response = await fetch('/api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message })
-    });
+    const response = await request('/api/chat', { message, expected_revision: expectedRevision });
     if (!response.ok) throw new Error((await response.json()).message);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
@@ -194,20 +264,29 @@ async function send(message) {
           }
           case 'cart': updateCart(payload); break;
           case 'order': showOrder(payload); break;
-          case 'done': quickActions(payload.outcome); break;
+          case 'done': result = payload; break;
           case 'chat_error': throw new Error(payload.message);
         }
       }
       scrollChat();
     }
-    if (!assistant.textContent) throw new Error('The response ended early. Check the cart before trying again.');
+    if (!result || !assistant.textContent) throw new Error('The response ended early. Check your cart before trying again.');
   } catch (error) {
+    result = null;
     assistant.textContent = error.message;
   } finally {
+    // The server may have committed even if the stream ended before the cart frame arrived.
+    await refreshCart(true);
+    replyTag = null;
+    if (profile && result && result.cart_revision === cartRevision) {
+      quickActions(result.outcome, result.choices);
+      if (!$('quick-actions').hidden) replyTag = result.reply_tag;
+    }
     busy = false;
+    $('cart-content').inert = false;
     $('send').disabled = false;
     $('checkout').disabled = !cartItems;
-    $('message').focus();
+    if (expectedRevision === undefined) $('message').focus();
     scrollChat();
   }
 }
@@ -229,9 +308,10 @@ async function loadAccount() {
   try {
     const data = await api('/api/profile');
     showProfile(data.profile);
-    const [cart, orders] = await Promise.all([api('/api/cart'), api('/api/orders')]);
-    updateCart(cart);
-    if (orders.latest) showOrder(orders.latest);
+    clearInterval(cartTimer);
+    cartTimer = setInterval(() => void refreshCart(), 5000);
+    const [, orders] = await Promise.all([refreshCart(), api('/api/orders')]);
+    if (profile && orders.latest) showOrder(orders.latest);
   } catch (error) {
     if (error.status !== 401) $('city-label').textContent = 'Connection unavailable';
   }
@@ -253,8 +333,7 @@ $('auth-form').onsubmit = async event => {
       city: values.get('city'), address: values.get('address'), diet: values.get('diet'),
       budget: Number(values.get('budget')), allergens: values.get('allergens').split(',').map(value => value.trim()).filter(Boolean)
     };
-    const result = await api('/api/auth/' + (signUp ? 'signup' : 'login'), data);
-    showProfile(result.profile);
+    await api('/api/auth/' + (signUp ? 'signup' : 'login'), data);
     $('auth-form').reset();
     $('auth-dialog').close();
     await loadAccount();
@@ -270,14 +349,17 @@ $('auth-form').onsubmit = async event => {
   }
 };
 $('logout').onclick = async () => {
-  try { await api('/api/auth/logout', {}); location.reload(); }
+  try { await api('/api/auth/logout', {}); endSession(); }
   catch (error) { $('profile-details').textContent = error.message; }
 };
 $('composer').onsubmit = event => {
   event.preventDefault();
   void send($('message').value);
 };
-$('checkout').onclick = () => void send('Show my cart');
+$('checkout').onclick = () => {
+  replyTag = null;
+  void send('Show my cart');
+};
 for (const button of document.querySelectorAll('[data-prompt]')) button.onclick = () => void send(button.dataset.prompt);
 api('/api/config').then(data => {
   $('city-select').replaceChildren(...data.cities.map(city => new Option(city, city)));

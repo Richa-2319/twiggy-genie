@@ -41,6 +41,10 @@ svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColo
 .workspace { max-width: 1350px; padding: 34px 38px 40px; margin: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(305px, 340px); gap: 23px; align-items: start; }
 .chat-panel, .side-card { border: 1px solid var(--line); border-radius: 21px; background: var(--paper); box-shadow: var(--shadow); overflow: hidden; }
 .chat-panel { display: flex; flex-direction: column; min-height: min(750px, calc(100dvh - 148px)); }
+.chat-panel:has(#welcome[hidden]) { height: clamp(430px, calc(100dvh - 135px), 880px); min-height: 0; }
+.chat-panel:has(#welcome[hidden]) .chat-area { max-height: none; }
+.mobile-cart { display: none; }
+.password-tip { font-size: 12px; color: var(--muted); }
 .panel-header { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 15px 22px; border-bottom: 1px solid var(--line); }
 .panel-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .panel-heading h1, .panel-heading h2 { font-size: 16px; line-height: 1.25; font-weight: 800; letter-spacing: -.25px; }
@@ -109,13 +113,19 @@ svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColo
 .trace { color: #60524e; font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; width: fit-content; max-width: 100%; background: #fffaf7; }
 .trace summary { cursor: pointer; font-weight: 700; }
 .trace ul { padding-left: 17px; margin: 4px 0 0; }
-.quick-actions { display: flex; gap: 8px; margin-bottom: 9px; }
-.quick-actions button { border: 1px solid #ebd6cc; border-radius: 8px; background: #fff4ee; color: var(--accent); padding: 6px 10px; font-size: 12px; font-weight: 700; }
+.quick-actions { max-height: 125px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
+.quick-actions button { max-width: 100%; overflow-wrap: anywhere; border: 1px solid #ebd6cc; border-radius: 8px; background: #fff4ee; color: var(--accent); padding: 6px 10px; font-size: 12px; font-weight: 700; }
 .cart-list { display: grid; align-self: start; gap: 11px; }
 .cart-list h3 { font-size: 14px; }
 .cart-list p { color: var(--green); font-size: 12px; }
-.cart-item { border-top: 1px solid var(--line); padding-top: 10px; display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
-.cart-item strong:last-child { white-space: nowrap; }
+.cart-item { border-top: 1px solid var(--line); padding-top: 12px; display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; font-size: 13px; }
+.quantity { display: inline-flex; align-items: center; justify-self: start; gap: 4px; border: 1px solid #ebd6cc; border-radius: 10px; background: #fff8f4; }
+.quantity span { min-width: 18px; text-align: center; font-weight: 700; }
+.quantity button { border: 0; color: var(--accent); font-size: 18px; background: transparent; border-radius: 9px; width: 32px; height: 32px; }
+.quantity button:hover { background: #ffede1; }
+.quantity button:disabled, .cart-content[inert] .quantity { opacity: .5; }
+.cart-panel { scroll-margin-top: 12px; }
+.cart-item strong { white-space: nowrap; }
 #order-steps { margin: 14px 20px; padding-left: 23px; font-size: 12px; line-height: 1.9; color: var(--muted); }
 #order-steps .active { color: var(--green); font-weight: 800; }
 dialog { border: 1px solid var(--line); border-radius: 20px; width: min(calc(100% - 28px), 450px); padding: 23px; box-shadow: 0 20px 70px #4b2b2450; color: var(--ink); }
@@ -144,11 +154,20 @@ dialog input, dialog select { width: 100%; border: 1px solid var(--line); border
   .chat-panel, .sidebar { width: 100%; }
   .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chat-panel { min-height: 0; }
+  .chat-panel:has(#welcome[hidden]) { height: auto; max-height: max(390px, calc(100dvh - 92px)); }
+  .chat-panel:has(#welcome[hidden]) .chat-area { flex: 1 1 auto; }
+  .panel-header:has(.mobile-cart:not([hidden])) .status { display: none; }
+  .mobile-cart { display: flex; gap: 6px; align-items: center; color: var(--accent); background: #fff0e8; font-size: 12px; font-weight: 700; border-radius: 10px; padding: 9px; white-space: nowrap; }
+  .mobile-cart svg { width: 16px; height: 16px; }
+  .cart-content:has(.cart-list) { min-height: 0; }
+  .quantity button { width: 38px; height: 38px; }
+  .quick-actions button { min-height: 38px; }
+  .composer input, dialog input, dialog select { font-size: 16px; }
   .chat-area { max-height: 600px; }
 }
 @media (max-width: 570px) {
   .workspace, .header-inner { padding-left: 11px; padding-right: 11px; }
-  .brand { font-size: 23px; gap: 6px; }
+  .brand { font-size: 21px; gap: 5px; }
   .mark { width: 34px; height: 34px; border-radius: 10px; }
   .mark svg { width: 21px; height: 21px; }
   .header-actions { gap: 6px; }
@@ -160,13 +179,26 @@ dialog input, dialog select { width: 100%; border: 1px solid var(--line); border
   .account svg { display: none; }
   .panel-header { min-height: 63px; padding: 10px 12px; }
   .chat-area, .composer-wrap { padding: 12px; }
-  .hero { min-height: 224px; background-size: auto 99%; background-position: right -37px center; }
-  .hero::before { background: linear-gradient(90deg, #ffede1 4%, #ffede1f2 32%, #ffede1bc 55%, transparent 81%); }
+  .hero { min-height: 224px; background-size: auto 104%; background-position: right -83px center; background-color: #ffede1; }
+  .panel-header:has(.mobile-cart:not([hidden])) .panel-heading p { display: none; }
+  .hero::before { background: linear-gradient(90deg, #ffede1 0%, #ffede1 40%, #ffede1da 50%, transparent 72%); }
   .hero-content { padding: 15px; }
-  .hero h2 { font-size: 38px; letter-spacing: -1.7px; }
+  .hero h2 { max-width: 45vw; font-size: clamp(27px, 8vw, 36px); letter-spacing: -1.3px; }
+  .hero h2 br { display: none; }
   .hero p { max-width: 168px; font-size: 11px; }
   .suggestions button { gap: 6px; padding: 6px; }
   .suggestions small { font-size: 10px; }
   .suggestions .chevron { display: none; }
   .sidebar { grid-template-columns: 1fr; }
+}
+@media (max-width: 380px) {
+  .brand { font-size: 19px; }
+  .mark { width: 27px; height: 27px; }
+  .location small, .location svg, .location [data-icon=pin], .suggestion-icon { display: none; }
+  .header-inner { gap: 8px; }
+  .hero p { max-width: 42vw; }
+  .hero { background-position: right -108px center; }
+  .panel-heading { gap: 7px; }
+  .panel-heading h1 { font-size: 14px; }
+  .mobile-cart { font-size: 11px; padding: 8px; }
 }
