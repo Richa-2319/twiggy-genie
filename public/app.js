@@ -98,7 +98,8 @@ function displayCart(cart) {
     return;
   }
   const list = element('div', 'cart-list');
-  list.append(element('h3', '', cart.restaurant.name), element('p', '', cart.eta_minutes + ' min estimated delivery'));
+  list.append(element('h3', '', cart.restaurant.name), element('p', '', cart.eta_minutes + ' min estimated delivery'),
+    element('p', '', money.format(cart.budget - cart.total) + ' left in your ' + money.format(cart.budget) + ' cart budget'));
   for (const [index, item] of cart.items.entries()) {
     const line = element('div', 'cart-item');
     const controls = element('div', 'quantity');
@@ -200,6 +201,7 @@ function quickActions(outcome, options = []) {
   target.replaceChildren();
   const choices = outcome === 'high_total' ? [['Yes, review again', 'yes'], ['Not now', 'no']] :
     outcome === 'preview' ? [['Yes, confirm', 'yes'], ['Not now', 'no']] :
+    outcome === 'replace_review' ? [['Replace cart', 'replace cart'], ['Keep cart', 'keep cart']] :
     outcome === 'budget_review' || outcome === 'high_total_budget' ? [['Approve this budget', 'approve budget'], ['Not now', 'no']] :
       options.map((label, i) => [label, 'option ' + (i + 1)]);
   target.hidden = !choices.length;

@@ -72,7 +72,7 @@ export function browseIntent(text) {
   if (/\bcuisines?\b/.test(answer)) return 'cuisines';
   if (/\bbudget\b/.test(answer)) return 'budget';
   if (/^(?:(?:i want|show me|by|suggest|recommend|give me) )?(?:(?:a|some|any|the) )?(?:dish(?:es)?|options?|menu|recommendations?|suggestions?)(?: please)?$/.test(answer) ||
-      /\b(?:anything|surprise me|you (?:pick|choose|decide)|whatever|no preference|don.t (?:know|mind)|suggest something|what do you have)\b/.test(answer)) return 'popular';
+      /\b(?:anything|surprise me|you (?:pick|choose|decide)|whatever|no preference|don.t (?:know|mind)|show alternatives|suggest something|what do you have)\b/.test(answer)) return 'popular';
   if (/^(?:hi|hey|hello|namaste|how are you|good (?:morning|afternoon|evening))(?: genie)?$/.test(answer)) return 'hello';
   if (/\b(?:what can you do|how (?:does (?:this|it) work|do i (?:use|order))|help)\b/.test(answer)) return 'help';
   if (/\b(?:cheap(?:er|est)?|affordable|low price|inexpensive|pocket friendly)\b/.test(answer)) return 'cheap';
@@ -99,13 +99,16 @@ function words(text) {
     .match(/[a-z0-9]+/g) ?? [];
 }
 
+export function optionNumber(answer) {
+  const ordinal = normalize(answer).match(/^(?:(?:add|choose|i.ll take|go with|the|option|number|item)\s+)*(\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?: one)?(?: please)?[.! ]*$/);
+  if (!ordinal) return null;
+  return /^\d+$/.test(ordinal[1]) ? Number(ordinal[1]) : ordinals.indexOf(ordinal[1]) + 1;
+}
+
 // Resolve an ordinal or a *unique* name. A partial name may match several cart lines.
 export function matchingIndexes(answer, labels) {
-  const ordinal = normalize(answer).match(/^(?:(?:add|choose|i.ll take|go with|the|option|number|item)\s+)*(\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?: one)?(?: please)?[.! ]*$/);
-  if (ordinal) {
-    const index = /^\d+$/.test(ordinal[1]) ? Number(ordinal[1]) - 1 : ordinals.indexOf(ordinal[1]);
-    return labels[index] ? [index] : [];
-  }
+  const number = optionNumber(answer);
+  if (number !== null) return labels[number - 1] ? [number - 1] : [];
   const exact = labels.findIndex(label => normalize(label) === normalize(answer));
   if (exact >= 0) return [exact];
   const terms = words(answer);
@@ -145,7 +148,7 @@ export function parseEdit(plan) {
 
 // A follow-up can tighten constraints, but cannot silently drop an earlier exclusion.
 export function mergeFilters(original, answer) {
-  const result = { ...original, exclude_allergens: [...new Set([...original.exclude_allergens, ...answer.exclude_allergens])] };
+  const result = { ...original, exclude_allergens: [...new Set([...(original.exclude_allergens ?? []), ...answer.exclude_allergens])] };
   const diets = ['nonveg', 'eggetarian', 'veg', 'jain'];
   if (diets.indexOf(answer.diet) > diets.indexOf(original.diet)) result.diet = answer.diet;
   for (const key of ['max_total', 'max_eta_minutes', 'max_spice_level']) {

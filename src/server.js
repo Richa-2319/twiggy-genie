@@ -164,7 +164,7 @@ export async function start({
     const { message, expected_revision } = chatInput.parse(req.body);
     if (inFlight.has(req.user.id)) throw new CommerceError('CHAT_BUSY', 'Genie is still working on your previous message.', 409);
     const replyTag = req.get('X-Twiggy-Reply');
-    if (req.get('X-Twiggy-Profile') && !replyTag && (approval.test(message) || /^approve budget[.! ]*$/i.test(message))) {
+    if (req.get('X-Twiggy-Profile') && !replyTag && (approval.test(message) || /^(?:approve budget|replace cart)[.! ]*$/i.test(message))) {
       throw new CommerceError('REVIEW_REQUIRED', 'Review your cart in this tab before confirming.', 409);
     }
     if (replyTag && replyTag !== viewTag(store.chat(req.user.id))) {

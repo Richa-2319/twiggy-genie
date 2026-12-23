@@ -24,7 +24,8 @@ const cart = z.object({
   restaurant: restaurant.nullable(),
   items: z.array(dish.extend({ quantity: z.number(), line_total: z.number() })),
   total: z.number(), currency: z.literal('INR'), eta_minutes: z.number().nullable(),
-  budget: z.number(), profile_budget: z.number(), revision
+  budget: z.number(), profile_budget: z.number(), revision,
+  restrictions: z.object(restrictions).optional()
 });
 const states = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'];
 const order = z.object({
@@ -93,7 +94,8 @@ export function createCommerce(store, stageMs = 12_000) {
       restaurant: items.length ? restaurantById.get(items[0].restaurant_id) : null,
       items, total: items.reduce((sum, item) => sum + item.line_total, 0), currency: 'INR',
       eta_minutes: items.length ? Math.max(...items.map(item => item.eta_minutes)) : null,
-      budget: draft.budget ?? user.profile.budget, profile_budget: user.profile.budget, revision: draft.revision
+      budget: draft.budget ?? user.profile.budget, profile_budget: user.profile.budget, revision: draft.revision,
+      restrictions: draft.restrictions
     };
   }
 
