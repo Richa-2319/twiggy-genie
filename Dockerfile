@@ -18,8 +18,7 @@ RUN base=https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db
     && echo "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed  qwen.gguf" | sha256sum -c -
 
 FROM node:24-bookworm-slim
-RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
-    apt-get update && apt-get install -y --no-install-recommends libgomp1 libssl3
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libssl3
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
