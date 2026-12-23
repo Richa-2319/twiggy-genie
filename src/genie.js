@@ -1,5 +1,5 @@
 import { connectTwiggy } from './mcp.js';
-import { approval, foodChoices, interpret, matchingIndexes, mergeFilters, parseEdit } from './language.js';
+import { approval, browseIntent, foodChoices, interpret, matchingIndexes, mergeFilters, parseEdit } from './language.js';
 
 function summary(cart) {
   return cart.items.map(item => item.quantity + ' × ' + item.name).join(', ') + ' from ' + cart.restaurant.name +
@@ -10,7 +10,7 @@ function reply(text, outcome, extra = {}) {
   return { text, outcome, cost_usd: 0, ...extra };
 }
 
-export async function respond({ user, bearer, message, expectedRevision, endpoint, store, emit }) {
+export async function respond({ user, bearer, message, expectedRevision, endpoint, store, emit, model }) {
   const mcp = await connectTwiggy(endpoint, bearer);
   const state = store.chat(user.id);
   async function use(name, args = {}) {
@@ -45,7 +45,7 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
     return reply(summary(result.cart) + '. ' + question, result.requires_extra_confirmation ? 'high_total' : 'preview');
   }
 
-  function offer(matches, filters, revision, portions) {
+  async function offer(matches, filters, revision, portions, subject = {}, intro = '', recommendation) {
     const seen = new Set();
     const options = matches.filter(item => {
       if (seen.has(item.name)) return false;
@@ -53,10 +53,19 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       return true;
     }).slice(0, 3);
     if (!options.length) return reply('I couldn’t find another dish within those restrictions. Which preference would you like to change?', 'unavailable');
+    if (recommendation && model?.recommend) {
+      const suggestion = await model.recommend(recommendation, options.map(dish => dish.name));
+      if (suggestion) {
+        emit('model', { name: 'Qwen2.5 · 0.5B', recommendation: true });
+        intro = suggestion + '\n';
+      }
+    }
     store.saveChat(user.id, { options: {
-      dishes: options.map(dish => dish.id), labels: options.map(dish => dish.name), filters, revision, portions, expires: Date.now() + 5 * 60_000
+      dishes: options.map(dish => dish.id), labels: options.map(dish => dish.name),
+      prices: options.map(dish => dish.price * portions), times: options.map(dish => dish.eta_minutes),
+      filters, revision, portions, subject, expires: Date.now() + 5 * 60_000
     } });
-    return reply(options.map((dish, index) => (index + 1) + '. ' + dish.name + ' · ₹' + (dish.price * portions) +
+    return reply(intro + options.map((dish, index) => (index + 1) + '. ' + dish.name + ' · ₹' + (dish.price * portions) +
       ' · ' + dish.eta_minutes + ' min').join('\n') + '\nWhich should I add to your cart?', 'options', { choices: options.map(dish => dish.name) });
   }
 
@@ -119,7 +128,11 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       return await preview({ expected_revision: updated.revision });
     }
     const affirmative = approval.test(message.trim());
-    if (affirmative && !state.alternative) {
+    const exploring = ['preference', 'cuisine', 'budget'].includes(state.question?.kind);
+    if (affirmative && state.options && state.options.expires > Date.now()) {
+      return reply('Please choose a dish by name or number. Which one would you like?', 'clarify', { choices: state.options.labels });
+    }
+    if (affirmative && !state.alternative && !exploring) {
       if (state.question && state.question.expires > Date.now()) return ask(state.question, state.question.revision);
       if (!state.pending) return reply('What would you like me to confirm? I can show your cart first.', 'clarify');
       store.saveChat(user.id, { ...state, pending: null });
@@ -139,7 +152,7 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
         const updated = await use('add_to_cart', { ...filters, dish_id: options[matches[0]], quantity: portions, expected_revision: revision });
         return await preview({ expected_revision: updated.revision });
       }
-      if (matches.length > 1 || /^(?:option |the )?(?:\d+|first|second|third)(?: one)?$/i.test(message.trim())) {
+      if (matches.length > 1 || /^(?:(?:option |the )\d+|\d|first|second|third)(?: one)?$/i.test(message.trim())) {
         store.saveChat(user.id, { options: state.options });
         return reply('Which of the listed options should I add?', 'clarify', { choices: labels });
       }
@@ -188,7 +201,7 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
     const question = state.question;
     const edit = parseEdit(plan);
     const freshRequest = /^(?:please )?(?:order|get|show|find|suggest|remove|swap|replace|change|make)\b/.test(text);
-    if (question && !freshRequest) {
+    if (question && !freshRequest && !exploring) {
       if (question.revision !== cart.revision || question.expires <= Date.now()) {
         return reply('That choice is out of date. I left your cart unchanged. What would you like now?', 'clarify');
       }
@@ -207,41 +220,120 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       if (indexes.length !== 1) return ask(question, cart.revision);
       const index = indexes[0];
       if (question.kind === 'target') return await editCart(cart, question.edit, question.ids[index]);
+      if (/^\d+$/.test(text)) delete plan.filters.max_total;
       const filters = mergeFilters(question.request.filters, plan.filters);
       plan = { ...question.request, ...question.foods[index], filters, text };
     } else if (edit) {
       return await editCart(cart, edit);
-    } else {
-      const foods = foodChoices(text);
-      if (foods.length > 1) {
-        const { filters, restaurant, quantity, mild, spicy, browse } = plan;
-        return ask({ kind: 'food', foods, labels: foods.map(item => { const name = item.name ?? item.cuisine; return name[0].toUpperCase() + name.slice(1); }),
-          prompt: 'Which would you prefer?', request: { filters, restaurant, quantity, mild, spicy, browse } }, cart.revision);
+    }
+    let intent = browseIntent(text);
+    let interpreted = false;
+    const startsOrder = /^(?:please )?(?:order|get|add)\b/.test(text);
+    const following = exploring && !startsOrder;
+    const refining = state.options && !startsOrder;
+    if (following || refining) {
+      const prior = following ? question : state.options;
+      if (prior.revision !== cart.revision || prior.expires <= Date.now()) {
+        return reply('Those choices expired or your cart changed. Please ask for fresh suggestions.', 'unavailable');
       }
+      if (following) {
+        const indexes = matchingIndexes(text, question.labels);
+        if (indexes.length > 1 && question.kind === 'cuisine') {
+          return ask({ ...question, labels: indexes.map(index => question.labels[index]),
+            prompt: 'Which of these cuisines sounds good?' }, cart.revision);
+        }
+        if (indexes.length === 1 && !(question.kind === 'budget' && /^\d+$/.test(text))) {
+          if (/^\d+$/.test(text)) delete plan.filters.max_total;
+          const index = indexes[0];
+          if (question.kind === 'preference') intent = ['cuisines', 'popular', 'budget'][index];
+          if (question.kind === 'cuisine') {
+            plan.cuisine = question.labels[index];
+            plan.name = undefined;
+          }
+          if (question.kind === 'budget') plan.filters.max_total = cart.budget;
+        }
+      }
+      if (refining && prior.prices && ['fast', 'cheap'].includes(intent) &&
+          /\b(?:which|of these|of those|among them|one of them)\b/.test(text) &&
+          !plan.name && !plan.cuisine && !plan.restaurant && !plan.spicy && !plan.mild &&
+          !plan.filters.diet && !plan.filters.exclude_allergens.length && !plan.filters.max_eta_minutes && plan.filters.max_total === undefined) {
+        const values = intent === 'fast' ? prior.times : prior.prices;
+        const i = values.indexOf(Math.min(...values));
+        store.saveChat(user.id, { options: prior });
+        const result = intent === 'fast' ? 'arrives soonest' : 'costs the least';
+        return reply('Of those options, ' + prior.labels[i] + ' ' + result + ' at ₹' + prior.prices[i] +
+          ' · ' + prior.times[i] + ' min. Which dish would you like?', 'options', { choices: prior.labels });
+      }
+      plan.quantity ??= prior.portions;
+      plan.filters = mergeFilters(prior.filters, plan.filters);
+      plan.browse = true;
+    }
+    const foods = foodChoices(text);
+    if (foods.length > 1 && (!question || freshRequest || exploring)) {
+      const { filters, restaurant, quantity, mild, spicy, browse } = plan;
+      return ask({ kind: 'food', foods, labels: foods.map(item => {
+        const name = item.name ?? item.cuisine;
+        return name[0].toUpperCase() + name.slice(1);
+      }), prompt: 'Which would you prefer?', request: { filters, restaurant, quantity, mild, spicy, browse } }, cart.revision);
     }
     const { filters } = plan;
     const hasConstraint = plan.name || plan.restaurant || plan.cuisine || plan.mild || plan.spicy ||
       filters.diet || filters.max_total !== undefined || filters.max_eta_minutes || filters.exclude_allergens.length;
-    if (!hasConstraint) {
-      return reply('What are you in the mood for—a cuisine, a dish, or something within a budget?', 'clarify');
-    }
     const portions = plan.quantity ?? 1;
-    if (portions < 1 || portions > 50 || (filters.max_total !== undefined && filters.max_total < 1)) {
+
+    // Only open-ended language is delegated. A model prediction can guide a search, never a cart write.
+    if (!plan.name && !plan.restaurant && !plan.cuisine && !plan.mild && !plan.spicy && !filters.diet &&
+        !intent && !affirmative && plan.hint && !/^(?:order|get|show|find)(?: me)?(?: something)?$/.test(plan.hint)) {
+      const prediction = await model?.infer(plan.hint, following ? question.kind : refining ? 'dish choices' : undefined);
+      if (prediction) {
+        emit('model', { name: 'Qwen2.5 · 0.5B' });
+        interpreted = true;
+        intent = prediction;
+      }
+      if (/\b(?:sweet|meetha|mithai)\b/.test(plan.hint)) intent = 'sweet';
+      plan.browse = true;
+    }
+    if (intent === 'budget' && filters.max_total === undefined && !plan.name && !plan.cuisine) {
+      return ask({ kind: 'budget', filters, portions, labels: ['Use ₹' + cart.budget],
+        prompt: 'What’s your total budget in rupees? You can type an amount up to ₹' + cart.budget + '.' }, cart.revision);
+    }
+    if (!hasConstraint && (intent === 'help' || intent === 'hello' ||
+        (!following && !refining && (!intent || intent === 'unclear') && !/^(?:suggest|recommend|show|browse|find)\b/.test(text)))) {
+      const intro = intent === 'help' ? 'I can suggest meals, update your cart and track orders. You confirm before I order. ' :
+        intent === 'hello' ? 'Hi! Let’s find you something to eat. ' : '';
+      return ask({ kind: 'preference', filters, portions, labels: ['By cuisine', 'By dish', 'By budget'],
+        prompt: intro + 'How would you like to choose?' }, cart.revision);
+    }
+    const listCuisines = intent === 'cuisines' && !plan.name && !plan.cuisine;
+    if (!hasConstraint || listCuisines || ['popular', 'fast', 'cheap', 'budget'].includes(intent)) plan.browse = true;
+    if (!plan.cuisine && !plan.name) {
+      plan.cuisine = { sweet: 'Desserts', healthy: 'Healthy', snack: 'Street Food' }[intent];
+    }
+    if (refining && !listCuisines && !plan.name && !plan.cuisine && !plan.restaurant) {
+      Object.assign(plan, state.options.subject);
+    }
+    if (portions < 1 || portions > 50 || (filters.max_total !== undefined && (filters.max_total < 1 || filters.max_total > 100_000))) {
       return reply('What quantity and budget should I use? I can handle 1–50 portions and a positive budget.', 'clarify');
     }
     const cap = Math.min(cart.budget, filters.max_total ?? Infinity);
-    const bulkReview = !cart.items.length && portions >= 8 && plan.name && filters.max_total === undefined;
+    const bulkReview = !plan.browse && !cart.items.length && portions >= 8 && plan.name && filters.max_total === undefined;
     const remaining = cap - cart.total;
     if (remaining <= 0) return reply('Your cart is at its budget. Which item should I change to make room?', 'clarify');
     const searchArgs = {
       ...filters, query: cart.restaurant?.name ?? plan.restaurant, cuisine: plan.cuisine,
-      dish_query: plan.name, limit: 20, dishes_per_restaurant: 8,
+      dish_query: plan.name, limit: 20, dishes_per_restaurant: ['fast', 'cheap'].includes(intent) ? 25 : 8,
       max_total: bulkReview ? undefined : Math.floor(remaining / portions), sort: plan.spicy ? 'eta' : 'rating'
     };
     if (searchArgs.max_total === 0) return reply('That quantity doesn’t fit the remaining cart budget. How many portions would you like?', 'clarify');
     const result = await use('search_restaurants', searchArgs);
+    if (listCuisines && result.restaurants.length) {
+      const labels = [...new Set(result.restaurants.map(restaurant => restaurant.cuisine))].sort();
+      return ask({ kind: 'cuisine', filters, portions, labels,
+        prompt: 'Which cuisine would you like to explore in ' + user.profile.city + '?' }, cart.revision);
+    }
     const options = result.restaurants.flatMap(restaurant => restaurant.dishes);
-    options.sort((a, b) => bulkReview ? a.price - b.price : b.rating - a.rating || a.eta_minutes - b.eta_minutes);
+    options.sort((a, b) => bulkReview || intent === 'cheap' ? a.price - b.price :
+      intent === 'fast' ? a.eta_minutes - b.eta_minutes : b.rating - a.rating || a.eta_minutes - b.eta_minutes);
     const item = options[0];
     if (!item) {
       const focus = plan.name ?? plan.restaurant ?? plan.cuisine ?? 'a match';
@@ -251,7 +343,15 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       } });
       return reply('I couldn’t find ' + focus + ' that fits your delivery, diet, allergy, and budget settings. Would you like to see alternatives?', 'unavailable', { choices: ['Show alternatives'] });
     }
-    if (plan.browse) return offer(options, filters, cart.revision, portions);
+    if (plan.browse) {
+      const intro = intent === 'fast' ? 'Here are the quickest deliveries.\n' : intent === 'cheap' ?
+        'Here are the lowest prices.\n' : plan.cuisine === 'Desserts' ? 'Here are a few sweet options.\n' :
+          plan.cuisine ? 'Here’s what I found for ' + plan.cuisine + '.\n' : '';
+      const { name, cuisine, restaurant } = plan;
+      const recommend = interpreted || intent === 'popular' || (following && question.kind === 'cuisine');
+      const hint = recommend && !['cheap', 'fast'].includes(intent) ? cuisine ?? plan.hint : undefined;
+      return await offer(options, filters, cart.revision, portions, { name, cuisine, restaurant }, intro, hint);
+    }
     const spend = item.price * portions;
     if (bulkReview && spend > cap) {
       const proposed = item.name + ' for ' + portions + ' comes to ₹' + spend + ', above your usual ₹' + cap + ' budget.';

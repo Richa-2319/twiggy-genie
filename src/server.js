@@ -9,6 +9,7 @@ import { createCommerce, tools } from './commerce.js';
 import { connectTwiggy, mcpHandler } from './mcp.js';
 import { respond } from './genie.js';
 import { approval } from './language.js';
+import { startModel } from './model.js';
 import { cookie, mountOAuth } from './oauth.js';
 import { CommerceError, createStore } from './store.js';
 
@@ -35,7 +36,7 @@ function stream(res) {
 
 export async function start({
   port = 0, host = '127.0.0.1', database = ':memory:', stageMs = 12_000,
-  enableEval = true, cookieSecure = false, publicOrigin, rateLimit = true
+  enableEval = true, cookieSecure = false, publicOrigin, rateLimit = true, model = null
 } = {}) {
   if (database !== ':memory:') mkdirSync(dirname(resolve(database)), { recursive: true });
   const store = createStore(database);
@@ -180,7 +181,7 @@ export async function start({
     let disconnected = false;
     res.on('close', () => { disconnected = !res.writableFinished; });
     try {
-      const result = await respond({ user: req.user, bearer: req.bearer, message, expectedRevision: expected_revision, endpoint, store, emit });
+      const result = await respond({ user: req.user, bearer: req.bearer, message, expectedRevision: expected_revision, endpoint, store, emit, model });
       for (const chunk of result.text.match(/\S+\s*|\s+/g) ?? []) emit('delta', { text: chunk });
       emit('done', {
         outcome: result.outcome, cost_usd: result.cost_usd, choices: result.choices,
@@ -250,6 +251,7 @@ export async function start({
   return {
     url: new URL('/', endpoint).href.replace(/\/$/, ''), store,
     async close() {
+      model?.stop();
       await new Promise(resolve => {
         server.close(resolve);
         server.closeAllConnections();
@@ -266,7 +268,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const app = await start({
     port: Number(process.env.PORT ?? 3000), host: process.env.HOST ?? (production ? '0.0.0.0' : '127.0.0.1'),
     database: process.env.DATABASE_PATH ?? './var/twiggy.sqlite', publicOrigin,
+    model: startModel(process.env.TWIGGY_LLM_BIN, process.env.TWIGGY_MODEL_PATH),
     cookieSecure: production, enableEval: !production || process.env.ENABLE_EVAL_TOKENS === 'true'
   });
+  // Shut the private inference child down with the web server on a normal service restart.
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { void app.close(); });
   console.log('Twiggy Genie listening on ' + app.url);
 }

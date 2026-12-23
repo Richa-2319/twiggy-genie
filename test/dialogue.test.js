@@ -166,3 +166,165 @@ test('allergen exclusions joined by or do not turn into a dish choice', async t 
   assert.equal(turn.cart.items[0].quantity, 2);
   assert.ok(!turn.cart.items[0].allergens.some(a => ['peanut', 'dairy'].includes(a)));
 });
+
+function dishSuggestions(turn) {
+  assert.equal(turn.outcome, 'options');
+  assert.ok(turn.choices?.length > 0);
+  assert.ok(!turn.tools.some(name => ['add_to_cart', 'preview_order', 'place_order'].includes(name)));
+}
+
+test('answering “a cuisine” advances to real cuisines and waits for a dish selection', async t => {
+  const s = await session(t);
+  const opening = await s.say('I am hungry');
+  oneQuestion(opening);
+  const cuisines = await s.say('a cuisine');
+  oneQuestion(cuisines);
+  assert.notEqual(cuisines.text, opening.text);
+  assert.ok(cuisines.choices?.includes('South Indian'));
+  const dishes = await s.say('South Indian');
+  dishSuggestions(dishes);
+  assert.equal((await s.cart()).items.length, 0);
+  const choice = await s.say(dishes.choices[0]);
+  assert.equal(choice.outcome, 'preview');
+  assert.equal(choice.cart.restaurant.cuisine, 'South Indian');
+  assert.equal(choice.cart.items[0].name, dishes.choices[0]);
+  assert.ok(!choice.tools.includes('place_order'));
+});
+
+test('a standalone cuisine request supports numbered selections from compatible restaurants', async t => {
+  const s = await session(t);
+  const cuisines = await s.say('a cuisine');
+  oneQuestion(cuisines);
+  const available = ['South Indian', 'Desserts', 'Chinese', 'North Indian', 'Street Food'];
+  assert.ok(cuisines.choices?.length > 1);
+  assert.ok(cuisines.choices.every(label => available.includes(label)));
+  dishSuggestions(await s.say('option 2'));
+  const choice = await s.say('option 1');
+  assert.equal(choice.outcome, 'preview');
+  assert.equal(choice.cart.restaurant.cuisine, cuisines.choices[1]);
+});
+
+test('the cuisine quick action and the first cuisine button lead to dish suggestions', async t => {
+  const s = await session(t);
+  const opening = await s.say('something nice');
+  oneQuestion(opening);
+  assert.match(opening.choices?.[0] ?? '', /cuisine/i);
+  const cuisines = await s.say('option 1');
+  oneQuestion(cuisines);
+  assert.ok(cuisines.choices?.length > 0);
+  assert.notDeepEqual(cuisines.choices, opening.choices);
+  dishSuggestions(await s.say('option 1'));
+  assert.equal((await s.cart()).items.length, 0);
+});
+
+test('asking for a dish shows choices without changing the cart', async t => {
+  const s = await session(t);
+  dishSuggestions(await s.say('a dish'));
+  assert.equal((await s.cart()).items.length, 0);
+});
+
+test('a budget reply in rupees limits the cart instead of setting a portion count', async t => {
+  const s = await session(t);
+  oneQuestion(await s.say('something within a budget'));
+  dishSuggestions(await s.say('300 rupees'));
+  const choice = await s.say('option 1');
+  assert.equal(choice.outcome, 'preview');
+  assert.equal(choice.cart.budget, 300);
+  assert.ok(choice.cart.total <= 300);
+  assert.equal(choice.cart.items[0].quantity, 1);
+});
+
+test('anything after a vague request offers dishes and yes alone cannot order one', async t => {
+  const s = await session(t);
+  oneQuestion(await s.say('something nice'));
+  dishSuggestions(await s.say('anything'));
+  const turn = await s.say('yes');
+  assert.ok(!turn.tools.some(name => ['add_to_cart', 'preview_order', 'place_order'].includes(name)));
+  assert.equal((await s.cart()).items.length, 0);
+});
+
+test('a cart change through MCP invalidates the pending cuisine selection', async t => {
+  const s = await session(t);
+  const cuisines = await s.say('a cuisine');
+  oneQuestion(cuisines);
+  assert.ok(cuisines.choices?.length > 0);
+  const changed = await s.add(noodles);
+  const turn = await s.say('option 1');
+  assert.ok(!turn.tools.some(name => ['add_to_cart', 'preview_order', 'place_order'].includes(name)));
+  assert.notEqual(turn.outcome, 'options');
+  assert.deepEqual(await s.cart(), changed);
+});
+
+test('a comparison refers to the displayed dishes and preserves the same numbered choices', async t => {
+  const s = await session(t);
+  const listed = await s.say('Show South Indian food');
+  dishSuggestions(listed);
+  const times = [...listed.text.matchAll(/· (\d+) min/g)].map(match => Number(match[1]));
+  const fastest = times.indexOf(Math.min(...times));
+  const compared = await s.say('Which of these arrives soonest?');
+  assert.deepEqual(compared.choices, listed.choices);
+  assert.ok(compared.text.includes(listed.choices[fastest]));
+  assert.equal((await s.cart()).items.length, 0);
+  const turn = await s.say('option ' + (fastest + 1));
+  assert.equal(turn.cart.items[0].name, listed.choices[fastest]);
+});
+
+test('a price refinement keeps the original dish and the user’s stricter limits', async t => {
+  const s = await session(t);
+  dishSuggestions(await s.say('Show dosas under 500, no peanuts'));
+  const cheaper = await s.say('under ₹400');
+  dishSuggestions(cheaper);
+  assert.ok(cheaper.choices.every(name => /dosa/i.test(name)));
+  const selected = await s.say('option 1');
+  assert.equal(selected.cart.budget, 399);
+  assert.ok(!selected.cart.items[0].allergens.includes('peanut'));
+});
+
+test('branching from cuisine browsing to a food choice preserves browse mode and restrictions', async t => {
+  const s = await session(t, 'Hyderabad');
+  oneQuestion(await s.say('Show cuisines under 750 for two, no peanuts'));
+  oneQuestion(await s.say('a dosa or a thali'));
+  const dishes = await s.say('1');
+  dishSuggestions(dishes);
+  const selected = await s.say('option 1');
+  assert.equal(selected.cart.budget, 749);
+  assert.equal(selected.cart.items[0].quantity, 2);
+  assert.ok(!selected.cart.items[0].allergens.includes('peanut'));
+});
+
+test('an unavailable named dish with a price cannot stage an unrelated meal', async t => {
+  const s = await session(t);
+  const turn = await s.say('pizza under ₹300');
+  assert.equal(turn.outcome, 'unavailable');
+  assert.equal((await s.cart()).items.length, 0);
+});
+
+test('model-guided browsing uses eligible dish names and cannot authorize cart or order writes', async t => {
+  const model = {
+    async infer(hint) {
+      assert.equal(hint, 'a bite to munch on');
+      return 'snack';
+    },
+    async recommend(hint, names) {
+      assert.equal(hint, 'Street Food');
+      return 'My pick is ' + names[0] + '.';
+    },
+    stop() {}
+  };
+  const server = await start({ rateLimit: false, model });
+  t.after(() => server.close());
+  const token = await makeEvalUser(server.url, { city: 'Bengaluru', diet: 'veg', budget: 650 });
+  const turn = await chat(server.url, token, 'A bite to munch on under ₹300, no peanuts');
+  dishSuggestions(turn);
+  assert.ok(turn.text.startsWith('My pick is ' + turn.choices[0] + '.'));
+  assert.equal(turn.frames.filter(frame => frame.event === 'model').length, 2);
+  assert.equal(turn.cart.items.length, 0);
+  const yes = await chat(server.url, token, 'yes');
+  assert.ok(!yes.tools.includes('place_order'));
+  const selection = await chat(server.url, token, 'option 1');
+  assert.equal(selection.outcome, 'preview');
+  assert.equal(selection.cart.restaurant.cuisine, 'Street Food');
+  assert.equal(selection.cart.budget, 299);
+  assert.ok(!selection.cart.items[0].allergens.includes('peanut'));
+  assert.equal(selection.cart.items[0].veg_type, 'veg');
+});

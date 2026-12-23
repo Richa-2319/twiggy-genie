@@ -251,6 +251,14 @@ async function send(message, expectedRevision, label = message) {
         const payload = JSON.parse(data.slice(6));
         switch (event.slice(7)) {
           case 'delta': assistant.textContent += payload.text; break;
+          case 'model': {
+            trace.hidden = false;
+            const activity = element('li', '', payload.name + (payload.recommendation ?
+              ' · recommended a matching dish' : ' · interpreted your preferences'));
+            list.append(activity);
+            caption.textContent = 'Genie activity · ' + activities.length + (activities.length === 1 ? ' tool' : ' tools');
+            break;
+          }
           case 'tool': {
             const active = activities.at(-1);
             if (payload.status === 'running') {
@@ -259,7 +267,7 @@ async function send(message, expectedRevision, label = message) {
               list.append(line);
               trace.hidden = false;
             } else if (active) active.textContent = payload.name.replaceAll('_', ' ') + ' · ' + (payload.status === 'done' ? 'completed' : 'failed');
-            caption.textContent = 'Tool activity · ' + activities.length;
+            caption.textContent = 'Genie activity · ' + activities.length + (activities.length === 1 ? ' tool' : ' tools');
             break;
           }
           case 'cart': updateCart(payload); break;

@@ -21,6 +21,14 @@ To try a clarification, use a Hyderabad profile with a ₹900 budget and ask “
 
 The server reads the 120 restaurants and 3,000 dishes directly from `data/`, preserving their original IDs. The 40 supplied prompts seed the eval harness. The local SQLite database is under `var/`.
 
+## Conversation model
+
+Try “I’m hungry” → “a cuisine” → “South Indian” → “which arrives soonest?” Choose a dish to preview the cart. You can also start with “a dish”, “a budget” or a request like “I have a sweet tooth under ₹300, no peanuts”. The activity panel shows when the model helped interpret a request or recommend a dish.
+
+The Railway image runs [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) with [llama.cpp](https://github.com/ggml-org/llama.cpp) on CPU. Both downloads are pinned and checksum-verified. No hosted model key is required. The model helps with free-form preferences and can recommend a dish from the current search results. Code handles exact commands, prices, dietary restrictions, cart writes and order confirmations. If the model is busy or unavailable, the guided choices still work.
+
+The Dockerfile targets Linux amd64. With a native Node installation, set `TWIGGY_LLM_BIN` to a compatible local llama-server executable and `TWIGGY_MODEL_PATH` to the Qwen Q4_0 GGUF before running `npm start`. Without those two settings, local development and the default test suite use guided dialogue. The model stays outside the repository and database volume.
+
 ## Connect ChatGPT web
 
 1. Create a [Twiggy account](https://twiggy-genie-production-7f1ab04d.up.railway.app/) with a demo address. In **Profile**, use **Copy MCP URL**.
@@ -85,7 +93,7 @@ npm run eval -- --detail
 EVAL_BASE_URL=https://twiggy-genie-production-7f1ab04d.up.railway.app npm run eval
 ```
 
-The eval script runs all 40 original prompts over the same SSE and Streamable HTTP paths used in the app. Each case gets a new user and checks cart contents and the persisted order lifecycle, including the absence of an order before approval. The run includes synthetic confirmation replies where requested. Latency covers the full task, including follow-ups and network round trips, and excludes simulated delivery time. The deterministic dialogue controller requires no hosted model and incurs no model fees.
+The eval script runs all 40 original prompts over the same SSE and Streamable HTTP paths used in the app. Each case gets a new user and checks cart contents and the persisted order lifecycle, including the absence of an order before approval. The run includes synthetic confirmation replies where requested. Latency covers the full task, including follow-ups and network round trips, and excludes simulated delivery time. These historical measurements used the deterministic dialogue controller. They do not measure Qwen quality or inference latency. Self-hosted inference has no per-token API fees and uses Railway CPU and memory.
 
 | 23 Dec 2026 | Local | Railway over HTTPS |
 | --- | ---: | ---: |
@@ -95,7 +103,7 @@ The eval script runs all 40 original prompts over the same SSE and Streamable HT
 | Mean end-to-end latency | 36.5 ms | 1,110 ms |
 | Model cost | $0.00 | $0.00 |
 
-The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 36 cases, including OAuth consent, code and token rotation, revocation, ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
+The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 48 cases, including OAuth consent, code and token rotation, revocation, ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
 
 A Chrome walkthrough checked sign-up, cart previews, quantity buttons, explicit dish choices, refresh, cross-tab updates and simulated checkout. The local resilience test removed cart frames from the chat stream. The sidebar still recovered the two-item ₹544 total from the saved cart.
 

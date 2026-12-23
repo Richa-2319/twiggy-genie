@@ -22,13 +22,15 @@ function food(text) {
     (/\bdessert\b/.test(text) ? 'Desserts' : undefined);
   const name = dishNames.find(name => text.includes(name)) ??
     (/\bchicken biryani\b/.test(text) ? 'chicken biryani' :
-      /\b(?:paneer|biryani|dosa|noodles|thali|khichdi|chaat|salad|paratha|idli|vada|brownie|custard|roll|manchurian|fried rice)\b/.exec(text)?.[0]);
+      /\b(?:paneer|biryani|dosa|noodles|thali|khichdi|chaat|salad|paratha|idli|vada|brownie|custard|roll|manchurian|fried rice|pizza|burger|pasta|sandwich|sushi|momos|ice cream)\b/.exec(text)?.[0]);
   return { name, cuisine };
 }
 
 export function interpret(raw) {
   const text = normalize(raw);
   const cap = text.match(/(?:under|below|within|up to|at most|max(?:imum)?|budget(?: of| is)?)\s*(?:₹|rs\.?\s*)?\s*(\d[\d,]*)(?![\d,]|\s*(?:minutes?|mins?))/i);
+  // A standalone rupee amount is a spending limit. “300 rupees” is never 300 portions.
+  const amount = text.match(/^(?:(?:₹|rs\.?|inr)\s*)?(\d[\d,]*)(?:\s*(?:rupees?|rs\.?|inr|bucks))?(?: please)?[.! ]*$/);
   const etaLimit = text.match(/\b(\d+)\s*(?:minutes?|mins?)\b/);
   const allergyTerms = new Set();
   const allergyPattern = new RegExp('(?:\\b(?:no|without|avoid|allergic to)\\s+(' + knownAllergens +
@@ -48,15 +50,34 @@ export function interpret(raw) {
     text.match(/\bfrom\s+([^,.!?]+?)(?=\s+(?:under|within|for two|please|with no)\b|$|[,!?\.])/)?.[1]?.trim();
   const mild = /\b(?:mild|milder|less spicy|not spicy|low spice|light lunch)\b/.test(text);
   const spicy = !mild && /\b(?:spicy|teekha|tikha)\b/.test(text);
-  let budget = cap ? Number(cap[1].replaceAll(',', '')) : undefined;
-  if (budget && /(?:under|below)/i.test(cap[0])) budget -= 1;
+  const price = cap ?? amount;
+  let budget = price ? Number(price[1].replaceAll(',', '')) : undefined;
+  if (budget && cap && /(?:under|below)/i.test(cap[0])) budget -= 1;
   const filters = {
     diet, exclude_allergens: [...allergyTerms], max_total: budget,
     max_eta_minutes: etaLimit ? Number(etaLimit[1]) : undefined,
     min_spice_level: spicy ? 4 : undefined, max_spice_level: mild ? 2 : undefined
   };
   const browse = /^(?:find|show|suggest|recommend|browse|what (?:is|are)|what can)\b/.test(text);
-  return { text, name, restaurant, cuisine, quantity: quantity(text), filters, mild, spicy, browse };
+  // Keep exact limits in code. A ranking model needs only the conversational part of the message.
+  const hint = amount ? '' : text.replace(cap?.[0] ?? '', '').replace(etaLimit?.[0] ?? '', '')
+    .replace(allergyPattern, '').replace(/[\s,;.?!]+$/, '');
+  return { text, name, restaurant, cuisine, quantity: amount ? null : quantity(text), filters, mild, spicy,
+    browse: browse || Boolean(amount), hint };
+}
+
+// Explicit navigation also works if the model is busy or the browser was just refreshed.
+export function browseIntent(text) {
+  const answer = text.replace(/[.!?]+$/, '').trim();
+  if (/\bcuisines?\b/.test(answer)) return 'cuisines';
+  if (/\bbudget\b/.test(answer)) return 'budget';
+  if (/^(?:(?:i want|show me|by|suggest|recommend|give me) )?(?:(?:a|some|any|the) )?(?:dish(?:es)?|options?|menu|recommendations?|suggestions?)(?: please)?$/.test(answer) ||
+      /\b(?:anything|surprise me|you (?:pick|choose|decide)|whatever|no preference|don.t (?:know|mind)|suggest something|what do you have)\b/.test(answer)) return 'popular';
+  if (/^(?:hi|hey|hello|namaste|how are you|good (?:morning|afternoon|evening))(?: genie)?$/.test(answer)) return 'hello';
+  if (/\b(?:what can you do|how (?:does (?:this|it) work|do i (?:use|order))|help)\b/.test(answer)) return 'help';
+  if (/\b(?:cheap(?:er|est)?|affordable|low price|inexpensive|pocket friendly)\b/.test(answer)) return 'cheap';
+  if (/\b(?:quick(?:er|est)?|fast(?:er|est)?|soonest|in a hurry)\b/.test(answer)) return 'fast';
+  if (/\b(?:something nice|hungry|want food|order food|something to eat)\b/.test(answer)) return 'unclear';
 }
 
 // Only dish or cuisine alternatives need a choice. "No peanuts or dairy" is a single constraint.
@@ -85,6 +106,8 @@ export function matchingIndexes(answer, labels) {
     const index = /^\d+$/.test(ordinal[1]) ? Number(ordinal[1]) - 1 : ordinals.indexOf(ordinal[1]);
     return labels[index] ? [index] : [];
   }
+  const exact = labels.findIndex(label => normalize(label) === normalize(answer));
+  if (exact >= 0) return [exact];
   const terms = words(answer);
   if (!terms.length) return [];
   return labels.flatMap((label, index) => {

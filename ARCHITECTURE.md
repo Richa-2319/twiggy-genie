@@ -33,7 +33,11 @@ ETA is prep minutes plus a four-minute handoff and three minutes per kilometre o
 
 ## Dialogue and simulation
 
-The controller recognizes dish, cuisine, diet, allergen, ETA, budget and quantity expressions. Under-specified requests ask one question. A specific ordering request can stage eligible items and show the cart. Browse requests return options, and an ordinal reply selects an option against the original constraints and cart revision. Quantity and swap requests use the same cart mutation tool as external clients. A no-match case can offer safe alternatives after the user opts in. Unavailable requested items never silently become other dishes.
+The controller recognizes dish, cuisine, diet, allergen, ETA, budget and quantity expressions. It records the selected browsing mode, quantities, restrictions and a revision-bound set of available choices. Cuisine buttons come from open restaurants after filtering. Follow-up comparisons use the displayed prices and delivery times, preserving the original numbering.
+
+For open-ended requests a small Qwen model runs through llama.cpp over a private Unix socket. It receives a short preference phrase and the type of question being answered. Grammar-constrained decoding selects one of nine read-only intents. A second constrained completion can recommend one of the eligible dish names. The server checks that the full sentence contains only an allowed introduction and a listed dish. No model output becomes a cart mutation or order confirmation. The child process receives no service credentials. A single inference slot, bounded context and request timeouts protect commerce when the model is unavailable or busy. No prompts are sent to an external inference service.
+
+For a vague request, Genie asks one question. A specific ordering request can stage eligible items and show the cart. Browse requests return options, and an ordinal reply selects an option against the original constraints and cart revision. Quantity and swap requests use the same cart mutation tool as external clients. A no-match case can offer safe alternatives after the user opts in. Unavailable requested items never silently become other dishes.
 
 When a user gives alternatives or an edit matches several lines, Genie saves the intended action, relevant constraints, ordered choices, cart revision and a five-minute expiry. The next answer can identify the choice by name or number. A changed cart invalidates that choice. The dialogue controller never treats an unresolved choice as approval to place an order.
 
