@@ -25,7 +25,7 @@ The server reads the 120 restaurants and 3,000 dishes directly from `data/`, pre
 
 Try “I’m hungry” → “a cuisine” → “South Indian” → “which arrives soonest?” Choose a dish to preview the cart. You can also start with “a dish”, “a budget” or a request like “I have a sweet tooth under ₹300, no peanuts”. The activity panel shows when the model helped interpret a request or recommend a dish.
 
-**Browsing with an existing cart.** “By cuisine” looks across the delivery city using your active total budget and restrictions. A choice that needs a different restaurant or cannot fit alongside the current items is marked “replaces cart”. Select **Keep cart** to leave everything in place or **Replace cart** to see a fresh preview. Checkout still requires a separate confirmation. If nothing fits, Genie checks the lowest eligible price before offering alternatives.
+**Browsing with an existing cart.** “By cuisine” looks across the delivery city using your active total budget and restrictions. A choice that needs a different restaurant or cannot fit alongside the current items is marked “replaces cart”. Select **Keep cart** to leave everything in place or **Replace cart** to see a fresh preview. If the buttons disappear, type “replace cart” to review the pending switch again or choose a new dish. Checkout still requires a separate confirmation. If nothing fits, Genie checks the lowest eligible price before offering alternatives.
 
 The Railway image runs [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) with [llama.cpp](https://github.com/ggml-org/llama.cpp) on CPU. Both downloads are pinned and checksum-verified. No hosted model key is required. The model helps with free-form preferences and can recommend a dish from the current search results. Code handles exact commands, prices, dietary restrictions, cart writes and order confirmations. If the model is busy or unavailable, the guided choices still work.
 
@@ -105,7 +105,7 @@ The eval script runs all 40 original prompts over the same SSE and Streamable HT
 | Mean end-to-end latency | 36.5 ms | 1,110 ms |
 | Model cost | $0.00 | $0.00 |
 
-The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 60 cases, including OAuth consent, code and token rotation, revocation, ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
+The measurements above were taken on [the deployed application revision](https://github.com/Richa-2319/twiggy-genie/commit/d053ff87dbed35cbad058d21b857e2d242c4b645). The separate regression suite covers 68 cases, including cart replacement on older pages, sidebar updates after a replacement, OAuth consent, code and token rotation, revocation, ambiguous dish choices, plural names, targeted swaps, interrupted streams, cart changes from another client and stale checkout buttons. These do not change the original 40-intent score.
 
 A Chrome walkthrough checked sign-up, cart previews, quantity buttons, explicit dish choices, refresh, cross-tab updates and simulated checkout. The local resilience test removed cart frames from the chat stream. The sidebar still recovered the two-item ₹544 total from the saved cart.
 

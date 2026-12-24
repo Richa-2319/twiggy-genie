@@ -95,6 +95,7 @@ export async function start({
     req.bearer = bearer ?? (isMcp ? undefined : cookie(req, cookieName));
     req.user = store.user(req.bearer) ?? (isMcp ? oauth.user(bearer) : null);
     const profileTag = req.get('X-Twiggy-Profile');
+    req.browserSession = !bearer || Boolean(profileTag);
     if (!req.user || (profileTag && profileTag !== viewTag(req.user.id))) {
       if (isMcp) res.set('WWW-Authenticate', oauth.challenge());
       return res.status(401).json({ code: 'UNAUTHORIZED', message: 'Sign in or supply a valid bearer token.' });
@@ -164,11 +165,12 @@ export async function start({
     const { message, expected_revision } = chatInput.parse(req.body);
     if (inFlight.has(req.user.id)) throw new CommerceError('CHAT_BUSY', 'Genie is still working on your previous message.', 409);
     const replyTag = req.get('X-Twiggy-Reply');
-    if (req.get('X-Twiggy-Profile') && !replyTag && (approval.test(message) || /^(?:approve budget|replace cart)[.! ]*$/i.test(message))) {
-      throw new CommerceError('REVIEW_REQUIRED', 'Review your cart in this tab before confirming.', 409);
-    }
     if (replyTag && replyTag !== viewTag(store.chat(req.user.id))) {
       throw new CommerceError('CHAT_CHANGED', 'The conversation changed in another tab. Review your cart again.', 409);
+    }
+    const review = replyTag ? 'verified' : req.browserSession ? 'missing' : 'api';
+    if (review === 'missing' && (approval.test(message) || /^approve budget[.! ]*$/i.test(message))) {
+      throw new CommerceError('REVIEW_REQUIRED', 'Review your cart in this tab before confirming.', 409);
     }
     inFlight.add(req.user.id);
     const write = stream(res);
@@ -181,7 +183,8 @@ export async function start({
     let disconnected = false;
     res.on('close', () => { disconnected = !res.writableFinished; });
     try {
-      const result = await respond({ user: req.user, bearer: req.bearer, message, expectedRevision: expected_revision, endpoint, store, emit, model });
+      const result = await respond({ user: req.user, bearer: req.bearer, message, expectedRevision: expected_revision,
+        review, endpoint, store, emit, model });
       for (const chunk of result.text.match(/\S+\s*|\s+/g) ?? []) emit('delta', { text: chunk });
       emit('done', {
         outcome: result.outcome, cost_usd: result.cost_usd, choices: result.choices,

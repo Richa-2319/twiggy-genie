@@ -41,8 +41,8 @@ test('the browser cannot approve another tab’s preview or access a changed acc
 });
 
 // Exercise the real browser event handlers and authenticated server without a browser dependency.
-test('the sidebar recovers missing cart frames, a truncated stream and external cart updates', async t => {
-  const bearer = await makeEvalUser(app.url, profile);
+async function browser(t, preferences, dropFrames = false) {
+  const bearer = await makeEvalUser(app.url, preferences);
   const headers = { Authorization: 'Bearer ' + bearer };
   const nodes = new Map();
   const node = () => ({
@@ -64,7 +64,7 @@ test('the sidebar recovers missing cart frames, a truncated stream and external 
     setInterval(fn) { poll = fn; }, clearInterval() { poll = undefined; },
     async fetch(path, init) {
       const response = await fetch(app.url + path, { ...init, headers: { ...init.headers, ...headers } });
-      if (path !== '/api/chat' || !response.ok) return response;
+      if (!dropFrames || path !== '/api/chat' || !response.ok) return response;
       // Drop all cart frames. On the third turn also lose the final done event after the text arrived.
       const text = (await response.text()).replace(/event: cart\ndata: .*\n\n/g, '');
       return new Response(++chats === 3 ? text.split('event: done')[0] : text);
@@ -78,6 +78,38 @@ test('the sidebar recovers missing cart frames, a truncated stream and external 
     get('composer').onsubmit({ preventDefault() {} });
     return idle();
   };
+  return { get, send, idle, bearer, headers, context, get poll() { return poll; }, get reloaded() { return reloaded; } };
+}
+
+test('Replace cart click updates the sidebar and saved cart without placing an order', async t => {
+  const { get, send, idle, headers } = await browser(t, { ...profile, diet: 'nonveg', budget: 500 });
+  const actions = get('quick-actions');
+  const click = async label => {
+    const action = actions.children.find(node => node.textContent === label);
+    assert.ok(action, 'Missing button ' + label);
+    action.onclick();
+    await idle();
+  };
+  await send('Order two Dabeli');
+  await send('Show alternatives');
+  await click('Chole Bhature (Combo)');
+  assert.equal(get('cart-total').textContent, '₹184');
+  assert.equal(get('checkout').disabled, true);
+  assert.match(get('cart-status').textContent, /Awaiting/);
+  await click('Replace cart');
+  assert.equal(get('cart-count').textContent, '1 item');
+  assert.equal(get('cart-total').textContent, '₹286');
+  assert.equal(get('checkout').disabled, false);
+  assert.equal(actions.children[0].textContent, 'Yes, confirm');
+  const cart = await (await fetch(app.url + '/api/cart', { headers })).json();
+  assert.deepEqual(cart.items.map(item => item.name), ['Chole Bhature (Combo)']);
+  assert.equal(cart.total, 286);
+  assert.equal((await (await fetch(app.url + '/api/orders', { headers })).json()).latest, null);
+});
+
+test('the sidebar recovers missing cart frames, a truncated stream and external cart updates', async t => {
+  const page = await browser(t, profile, true);
+  const { get, send, idle, headers, bearer, context, poll } = page;
   await send('find a dosa');
   assert.equal(get('cart-count').textContent, '0 items');
   const actions = get('quick-actions');
@@ -106,8 +138,8 @@ test('the sidebar recovers missing cart frames, a truncated stream and external 
   assert.equal(get('checkout').disabled, true);
   assert.equal((await fetch(app.url + '/api/auth/logout', { method: 'POST', headers })).status, 204);
   poll();
-  await t.waitFor(() => assert.equal(reloaded, true));
-  assert.equal(poll, undefined);
+  await t.waitFor(() => assert.equal(page.reloaded, true));
+  assert.equal(page.poll, undefined);
 });
 
 test('a quantity button cannot edit a different item after a concurrent cart change', async () => {

@@ -1,5 +1,5 @@
 import { connectTwiggy } from './mcp.js';
-import { eligible } from './catalog.js';
+import { dishById, eligible, restaurantById } from './catalog.js';
 import { approval, browseIntent, foodChoices, interpret, matchingIndexes, mergeFilters, optionNumber, parseEdit } from './language.js';
 
 function summary(cart) {
@@ -11,9 +11,19 @@ function reply(text, outcome, extra = {}) {
   return { text, outcome, cost_usd: 0, ...extra };
 }
 
-export async function respond({ user, bearer, message, expectedRevision, endpoint, store, emit, model }) {
+function unchangedCart(cart, id, portions) {
+  return cart.items.length === 1 && cart.items[0].id === id && cart.items[0].quantity === portions;
+}
+
+export async function respond({ user, bearer, message, expectedRevision, review, endpoint, store, emit, model }) {
   const mcp = await connectTwiggy(endpoint, bearer);
   const state = store.chat(user.id);
+  const startsOrder = /^(?:please )?(?:order|get|add)\b/i.test(message);
+  const replace = /^(?:yes,? |please )?replace (?:(?:my |the )?cart|it)(?: please)?[.! ]*$/i.test(message);
+  const requestReplacement = replace || /^(?:please )?replace (?:the |my )?cart with /i.test(message);
+  // Keep replacement searches read-only through clarifications, refinements and alternative offers.
+  const replaceCart = requestReplacement || (state.replaceCart === true && !startsOrder);
+
   async function use(name, args = {}) {
     emit('tool', { name, status: 'running' });
     try {
@@ -84,7 +94,7 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       message += 'Your cart is from ' + cart.restaurant.name + ' with ₹' + (cart.budget - cart.total) +
         ' left. You can browse across ' + user.profile.city + ' without changing it. ';
     }
-    store.saveChat(user.id, { alternative: {
+    store.saveChat(user.id, { replaceCart, alternative: {
       filters, portions, revision: cart.revision, label, expires: Date.now() + 5 * 60_000
     } });
     return reply(message + (label === 'Show alternatives' ? 'Would you like to see alternatives?' : label + '?'),
@@ -92,17 +102,19 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
   }
 
   async function offer(matches, filters, cart, portions, subject = {}, intro = '', recommendation) {
-    const seen = new Set();
-    const options = matches.filter(item => {
-      if (seen.has(item.name)) return false;
-      seen.add(item.name);
-      return true;
-    }).slice(0, 3);
     const { revision, restaurant } = cart;
     const remaining = Math.min(cart.budget, filters.max_total ?? Infinity) - cart.total;
     const incompatible = cart.items.some(item => !eligible(item, restaurant, user.profile, filters));
-    const replacements = options.map(item => restaurant && (restaurant.id !== item.restaurant_id ||
-      item.price * portions > remaining || incompatible) ? item.restaurant_name : null);
+    const replaces = item => restaurant && (replaceCart || restaurant.id !== item.restaurant_id ||
+      item.price * portions > remaining || incompatible);
+    const seen = new Set();
+    const options = matches.filter(item => {
+      if (seen.has(item.name) || (replaces(item) && unchangedCart(cart, item.id, portions))) return false;
+      seen.add(item.name);
+      return true;
+    }).slice(0, 3);
+    if (!options.length) return reply('That’s already in your cart. No other dish matched these limits. Your cart is unchanged.', 'unavailable');
+    const replacements = options.map(item => replaces(item) ? item.restaurant_name : null);
     if (recommendation && model?.recommend) {
       const suggestion = await model.recommend(recommendation, options.map(dish => dish.name));
       if (suggestion) {
@@ -110,7 +122,7 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
         intro = suggestion + '\n';
       }
     }
-    store.saveChat(user.id, { options: {
+    store.saveChat(user.id, { replaceCart, options: {
       dishes: options.map(dish => dish.id), labels: options.map(dish => dish.name),
       prices: options.map(dish => dish.price * portions), times: options.map(dish => dish.eta_minutes),
       filters, revision, portions, subject, replacements, expires: Date.now() + 5 * 60_000
@@ -121,9 +133,20 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
     'options', { choices: options.map(dish => dish.name) });
   }
 
+  function reviewReplacement(cart, choice, intro = '') {
+    const dish = dishById.get(choice.id);
+    const restaurant = restaurantById.get(dish.restaurant_id);
+    const next = choice.portions + ' × ' + dish.name + ' from ' + restaurant.name + ' · ₹' + dish.price * choice.portions;
+    store.saveChat(user.id, { switchCart: { ...choice, expires: Date.now() + 5 * 60_000 } });
+    // Older pages render choices by position and only retain a review tag for visible actions.
+    return reply(intro + 'Your cart has ' + summary(cart) + '. Replace the entire cart with ' + next +
+      '? Choose “Replace cart” or “Keep cart”. You’ll still review before ordering.',
+    'replace_review', { choices: ['Replace cart', 'Keep cart'] });
+  }
+
   function ask(question, revision) {
     const current = { revision, expires: Date.now() + 5 * 60_000, ...question };
-    store.saveChat(user.id, { question: current });
+    store.saveChat(user.id, { replaceCart, question: current });
     const choices = question.labels ?? [];
     const list = choices.map((label, i) => (i + 1) + '. ' + label).join('\n');
     return reply(question.prompt + (list ? '\n' + list : ''), 'clarify', { choices });
@@ -180,18 +203,34 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       return await preview({ expected_revision: updated.revision });
     }
     const affirmative = approval.test(message.trim());
-    const replace = /^replace cart[.! ]*$/i.test(message.trim());
-    if (replace || (state.switchCart && (affirmative || /^keep cart[.! ]*$/i.test(message.trim())))) {
-      const choice = state.switchCart;
-      if (choice && affirmative && choice.expires > Date.now()) {
-        return reply('To change the cart, choose “Replace cart”. No order will be placed.', 'replace_review');
+    const choice = state.switchCart;
+    const keep = /^keep (?:my |the )?cart[.! ]*$/i.test(message);
+    const button = choice && /^option [12]$/i.test(message) ? optionNumber(message) : null;
+    const showReview = /^show (?:my |the )?cart[.! ]*$/i.test(message);
+    if (choice && (replace || keep || affirmative || button || showReview)) {
+      if (keep || button === 2) {
+        store.saveChat(user.id, {});
+        return reply('I kept your current cart.', 'declined');
       }
-      store.saveChat(user.id, {});
-      if (!replace) return reply('I kept your current cart.', 'declined');
-      if (!choice || choice.expires <= Date.now()) return reply('Please select a dish again before replacing your cart.', 'unavailable');
+      const cart = await use('view_cart');
+      if (cart.revision !== choice.revision || unchangedCart(cart, choice.id, choice.portions)) {
+        store.saveChat(user.id, {});
+        return reply('Your cart already matches that dish or has changed. Ask for replacements again.', 'unavailable');
+      }
+      // A lost review can be shown again, never inferred from a bare yes or another tab.
+      const approved = replace ? review === 'verified' || review === 'api' : button === 1 && review === 'verified';
+      if (!approved || choice.expires <= Date.now()) {
+        const reason = choice.expires <= Date.now() ? 'That review expired. Please check the details again. ' :
+          affirmative ? 'Please choose “Replace cart” to switch dishes. ' :
+            showReview ? '' : 'Please confirm the replacement on this page. ';
+        return reviewReplacement(cart, choice, reason);
+      }
       const updated = await use('add_to_cart', { ...choice.filters, mode: 'replace_cart',
         dish_id: choice.id, quantity: choice.portions, expected_revision: choice.revision });
-      return await preview({ expected_revision: updated.revision });
+      store.saveChat(user.id, {});
+      const result = await preview({ expected_revision: updated.revision });
+      result.text = 'Cart replaced. ' + result.text;
+      return result;
     }
     const exploring = ['preference', 'cuisine', 'budget'].includes(state.question?.kind);
     if (affirmative && state.options && state.options.expires > Date.now()) {
@@ -219,16 +258,14 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
         if (restaurant) {
           const cart = await use('view_cart');
           if (cart.revision !== revision) return reply('Your cart changed. Please choose again.', 'unavailable');
-          const next = portions + ' × ' + labels[index] + ' from ' + restaurant + ' · ₹' + state.options.prices[index];
-          store.saveChat(user.id, { switchCart: { id: options[index], portions, filters, revision, expires: state.options.expires } });
-          return reply('Your cart has ' + summary(cart) + '. Replace the entire cart with ' + next +
-            '? Choose “Replace cart” or “Keep cart”. You’ll still review before ordering.', 'replace_review');
+          if (unchangedCart(cart, options[index], portions)) return reply('That’s already in your cart. Nothing changed.', 'unavailable');
+          return reviewReplacement(cart, { id: options[index], portions, filters, revision });
         }
         const updated = await use('add_to_cart', { ...filters, dish_id: options[index], quantity: portions, expected_revision: revision });
         return await preview({ expected_revision: updated.revision });
       }
       if (matches.length > 1 || /^(?:(?:option |the )\d+|\d|first|second|third)(?: one)?$/i.test(message.trim())) {
-        store.saveChat(user.id, { options: state.options });
+        store.saveChat(user.id, state);
         return reply('Which of the listed options should I add?', 'clarify', { choices: labels });
       }
     }
@@ -284,7 +321,9 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
       return reply('Your cart changed. Please check the updated quantities before editing.', 'unavailable');
     }
     const question = state.question;
-    const edit = parseEdit(plan);
+    // A replacement request without a current review starts browsing. It never clears the cart.
+    if (requestReplacement && !cart.items.length) return reply('Your cart is empty. What would you like to add?', 'clarify');
+    const edit = requestReplacement ? null : parseEdit(plan);
     const freshRequest = /^(?:please )?(?:order|get|show|find|suggest|remove|swap|replace|change|make)\b/.test(text);
     if (question && !freshRequest && !exploring) {
       if (question.revision !== cart.revision || question.expires <= Date.now()) {
@@ -311,9 +350,9 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
     } else if (edit) {
       return await editCart(cart, edit);
     }
-    let intent = browseIntent(text);
+    if (replaceCart) plan.browse = true;
+    let intent = requestReplacement ? 'popular' : browseIntent(text);
     let interpreted = false;
-    const startsOrder = /^(?:please )?(?:order|get|add)\b/.test(text);
     const following = exploring && !startsOrder;
     const refining = state.options && !startsOrder;
     if (following || refining) {
@@ -344,7 +383,7 @@ export async function respond({ user, bearer, message, expectedRevision, endpoin
           !plan.filters.diet && !plan.filters.exclude_allergens.length && !plan.filters.max_eta_minutes && plan.filters.max_total === undefined) {
         const values = intent === 'fast' ? prior.times : prior.prices;
         const i = values.indexOf(Math.min(...values));
-        store.saveChat(user.id, { options: prior });
+        store.saveChat(user.id, state);
         const result = intent === 'fast' ? 'arrives soonest' : 'costs the least';
         return reply('Of those options, ' + prior.labels[i] + ' ' + result + ' at ₹' + prior.prices[i] +
           ' · ' + prior.times[i] + ' min. Which dish would you like?', 'options', { choices: prior.labels });

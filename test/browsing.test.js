@@ -86,6 +86,44 @@ test('an intervening MCP cart change prevents replacement from a stale review', 
   assert.equal(await s.latestOrder(), null);
 });
 
+test('the current dish is never offered as an identical replacement', async t => {
+  const { original, dishes } = await browseWithDosa(t, 'South Indian');
+  assert.ok(!dishes.choices.includes(original.items[0].name));
+});
+
+test('a replacement request after a lost review starts with choices and keeps the cart until approved', async t => {
+  const s = await session(t, { diet: 'nonveg', budget: 2500 });
+  const original = (await s.say('order two dabeli')).cart;
+  const choices = await s.say('replace cart');
+  assert.equal(choices.outcome, 'options');
+  assert.ok(choices.choices.includes('Chole Bhature (Combo)'));
+  assert.equal((await s.say('Chole Bhature (Combo)')).outcome, 'replace_review');
+  assert.equal((await s.say('Show my cart')).outcome, 'replace_review');
+  assert.deepEqual(await s.cart(), original);
+  const result = await s.say('replace my cart');
+  assert.equal(result.outcome, 'preview');
+  assert.equal(result.cart.items[0].name, 'Chole Bhature (Combo)');
+  assert.equal(result.cart.total, 286);
+  assert.equal(await s.latestOrder(), null);
+});
+
+test('clarifying a whole-cart replacement cannot silently add a second portion', async t => {
+  const s = await session(t, { diet: 'nonveg' });
+  const original = (await s.say('Order a dabeli')).cart;
+  const question = await s.say('Replace my cart with Dabeli or Pav Bhaji');
+  assert.equal(question.outcome, 'clarify');
+  const turn = await s.say('option 1');
+  assert.ok(!turn.tools.includes('add_to_cart'));
+  assert.deepEqual(await s.cart(), original);
+  const missing = await s.say('Replace my cart with pizza');
+  assert.deepEqual(missing.choices, ['Show alternatives']);
+  const options = await s.say('Show alternatives');
+  assert.equal(options.outcome, 'options');
+  assert.ok(!options.choices.includes(original.items[0].name));
+  assert.equal((await s.say('option 1')).outcome, 'replace_review');
+  assert.deepEqual(await s.cart(), original);
+});
+
 test('a same-restaurant dish that fits only as a replacement also needs explicit approval', async t => {
   const { s, original, dishes } = await browseWithDosa(t, 'South Indian');
   // The top-ranked Medu Vada and the original dosa both come from Sweet Corner 85.
@@ -195,6 +233,7 @@ test('browsing with an existing cart preserves diet, allergens, spice, ETA and t
   assert.equal((await s.say('option 1')).outcome, 'replace_review');
   const preview = await s.say('replace cart');
   assert.equal(preview.outcome, 'preview');
+  assert.notEqual(preview.cart.items[0].id, original.cart.items[0].id);
   assert.equal(preview.cart.budget, 299);
   const item = preview.cart.items[0];
   assert.equal(item.veg_type, 'veg');

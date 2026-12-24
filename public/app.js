@@ -123,6 +123,7 @@ function displayCart(cart) {
   content.append(list);
 }
 let cartItems = 0;
+let reviewingReplacement = false;
 function updateCart(cart) {
   if (!profile || cart.revision <= cartRevision) return;
   cartRevision = cart.revision;
@@ -150,7 +151,7 @@ async function refreshCart(afterChat = false) {
     const cart = await api('/api/cart', undefined, AbortSignal.any([current.signal, AbortSignal.timeout(6000)]));
     if (current !== cartRequest || !profile) return;
     updateCart(cart);
-    $('cart-status').textContent = 'Live order preview';
+    $('cart-status').textContent = reviewingReplacement ? 'Awaiting your choice in chat' : 'Live order preview';
   } catch {
     if (profile && current === cartRequest) $('cart-status').textContent = 'Couldn’t refresh cart. Retrying…';
   } finally {
@@ -198,6 +199,8 @@ function showOrder(order, notify = false) {
 
 function quickActions(outcome, options = []) {
   const target = $('quick-actions');
+  reviewingReplacement = outcome === 'replace_review';
+  if (reviewingReplacement) $('cart-status').textContent = 'Awaiting your choice in chat';
   target.replaceChildren();
   const choices = outcome === 'high_total' ? [['Yes, review again', 'yes'], ['Not now', 'no']] :
     outcome === 'preview' ? [['Yes, confirm', 'yes'], ['Not now', 'no']] :
@@ -290,12 +293,12 @@ async function send(message, expectedRevision, label = message) {
     replyTag = null;
     if (profile && result && result.cart_revision === cartRevision) {
       quickActions(result.outcome, result.choices);
-      if (!$('quick-actions').hidden) replyTag = result.reply_tag;
+      if (reviewingReplacement || !$('quick-actions').hidden) replyTag = result.reply_tag;
     }
     busy = false;
     $('cart-content').inert = false;
     $('send').disabled = false;
-    $('checkout').disabled = !cartItems;
+    $('checkout').disabled = !cartItems || reviewingReplacement;
     if (expectedRevision === undefined) $('message').focus();
     scrollChat();
   }

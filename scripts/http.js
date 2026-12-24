@@ -12,6 +12,10 @@ export async function chat(base, bearer, message) {
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },
     body: JSON.stringify({ message })
   });
+  return readReply(response);
+}
+
+export async function readReply(response) {
   if (!response.ok) throw new Error('Chat returned HTTP ' + response.status);
   const frames = (await response.text()).trim().split('\n\n').map(frame => {
     const [event, data] = frame.split('\n');
